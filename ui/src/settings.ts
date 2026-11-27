@@ -29,7 +29,7 @@ export function renderSettings(): void {
       ${sending}
       <div class="opt"><span class="lbl">Logs</span><span class="val mono">%LOCALAPPDATA%\\DarqlineMP\\Logs</span><button type="button" class="btn flat" id="openLogs">Open folder</button></div></div>
     <div class="sec"><h4>About</h4>
-      <div class="opt"><span class="lbl">Launcher ${esc(st.launcherVersion)} · MPL-2.0</span><span class="val">Source code will be published with the public alpha</span><span></span></div>
+      <div class="opt"><span class="lbl">Launcher ${esc(st.launcherVersion)} · MPL-2.0</span><span class="val mono">github.com/DarqlineMP/launcher</span><span></span></div>
       <div class="opt"><span class="lbl">Client ${esc(st.client?.version ?? "not installed")}<small>DarqlineMP Client License</small></span><span class="val">Runs inside the game. Closed source.</span><button type="button" class="btn flat" id="viewLicense" ${st.client ? "" : "disabled"}>View license</button></div>
       <div class="opt"><span class="lbl">Privacy Notice</span><span class="val">What DarqlineMP processes and for how long</span><button type="button" class="btn flat" id="viewPrivacy" ${st.client ? "" : "disabled"}>View</button></div>
       <details class="tech"><summary>Technical information</summary><div class="tbody">
