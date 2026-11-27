@@ -1,12 +1,11 @@
-# Actions are pinned by commit; Dependabot proposes the moves, a review takes them. Monthly: each proposal runs
-# the Windows build.
+# Actions are pinned by commit; Dependabot proposes the moves, a review takes them.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: monthly
+      interval: weekly
   - package-ecosystem: docker
     directory: /reports
     schedule:
-      interval: monthly
+      interval: weekly
