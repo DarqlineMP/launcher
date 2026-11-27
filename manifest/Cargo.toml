@@ -1,0 +1,27 @@
+[package]
+name = "darqlinemp-manifest"
+version = "0.1.0-alpha.1"
+description = "The signed DarqlineMP client manifest and server list: formats, signature and file checks, and the tool that writes them"
+license = "MPL-2.0"
+edition = "2024"
+publish = false
+
+[features]
+# The signing tool; the launcher itself only verifies.
+tool = ["dep:minisign", "dep:base64"]
+
+[[bin]]
+name = "darqlinemp-manifest"
+required-features = ["tool"]
+
+[dependencies]
+minisign-verify = "0.3"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+minisign = { version = "0.10", optional = true }
+base64 = { version = "0.22", optional = true }
+
+[dev-dependencies]
+minisign = "0.10"

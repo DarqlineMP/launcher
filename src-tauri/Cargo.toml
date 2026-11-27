@@ -1,0 +1,60 @@
+[package]
+name = "darqlinemp-launcher"
+version = "0.1.0-alpha.12"
+description = "DarqlineMP launcher"
+license = "MPL-2.0"
+edition = "2024"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
+[dependencies]
+tauri = { version = "2.12", features = ["tray-icon"] }
+tauri-plugin-deep-link = "2.6"
+tauri-plugin-dialog = "2.8"
+tauri-plugin-window-state = "2.5"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+darqlinemp-manifest = { path = "../manifest" }
+# Steam's folder is read from the registry.
+windows-registry = "0.6"
+tokio = { version = "1", features = ["net", "io-util", "time", "sync", "macros"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_Registry",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# Forwards a second launch (and its darqline:// link) to the running window.
+tauri-plugin-single-instance = { version = "2.5", features = ["deep-link"] }
+# Self-update of the launcher; the client is updated by update.rs.
+tauri-plugin-updater = "2.14"
+# Client downloads and crash report uploads, over the same TLS stack as the updater (rustls with ring, the system's
+# certificates).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy", "multipart"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+# Server identity: the query answer's Ed25519 signature, the nonce, the key fingerprint, the minimum client version.
+ed25519-dalek = "2"
+getrandom = "0.3"
+sha2 = "0.10"
+semver = "1"
+# The channel and expiry a launcher installer's signature names (selfupdate.rs); the updater checks the signature itself.
+minisign-verify = "0.3"
+base64 = "0.22"
+
+[dev-dependencies]
+# The upload test sends to the real receiver.
+darqlinemp-reports = { path = "../reports" }
+minisign = "0.10"

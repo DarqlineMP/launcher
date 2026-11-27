@@ -1,0 +1,8 @@
+# The reports image needs the workspace manifests and the reports crate only.
+target/
+node_modules/
+dist/
+ui/
+.wrangler/
+src-tauri/target/
+src-tauri/gen/

@@ -1,0 +1,56 @@
+name: CI
+
+# Builds and checks the launcher on Windows from the exported tree, the way a release is built (tools/release.py in
+# the project's own tree): the lock files as committed, no advisory, the tests, the NSIS installer.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # An advisory published after the last push fails the weekly run, which checks the dependencies only.
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    if: github.event_name != 'schedule'
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: npm ci --include=dev
+      - run: npm audit --include=dev --audit-level=low
+      - uses: biomejs/setup-biome@77af1e9ce0cc32955e83b0c3e30c28ae3b81cab7 # v2
+        with:
+          version: 2.6.7
+      - run: biome ci --error-on-warnings .
+      - run: npm run typecheck
+      - run: npm run licenses
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      # After the second `--`, arguments of `cargo build`: the build takes Cargo.lock as it is.
+      - run: npm run tauri -- build --bundles nsis -- --locked
+
+  deny:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@81891abc19297b21343b15ef67dc61e4aea74fda # v2

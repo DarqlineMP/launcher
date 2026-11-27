@@ -1,0 +1,5 @@
+# The launcher's ignores ship with its export (tools/export_server.py --prefix launcher).
+/node_modules/
+/target/
+/dist/
+/src-tauri/gen/

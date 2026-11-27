@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>DarqlineMP</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./src/main.ts"></script>
+</head>
+<body>
+  <div id="app">
+  <header class="titlebar" data-tauri-drag-region>
+    <span class="tb-name" data-tauri-drag-region><img src="./assets/icon.png" alt="" draggable="false" data-tauri-drag-region>DarqlineMP</span>
+    <div class="wc">
+      <button type="button" id="wcMin" aria-label="Minimize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path d="M0 5.5h10"/></svg></button>
+      <button type="button" id="wcMax" aria-label="Maximize"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><rect x=".5" y=".5" width="9" height="9"/></svg></button>
+      <button type="button" class="x" id="wcClose" aria-label="Close"><svg viewBox="0 0 10 10" width="10" height="10" aria-hidden="true"><path class="d" d="M.5.5l9 9M9.5.5l-9 9"/></svg></button>
+    </div>
+  </header>
+  <div class="body">
+    <aside class="side">
+      <div class="logo"><img src="./assets/logo.png" alt="DarqlineMP"></div>
+      <nav class="nav" id="nav" aria-label="Main"></nav>
+      <div class="side-foot" id="sideFoot"></div>
+    </aside>
+    <section class="main" id="main">
+      <div class="sbar" id="sbar" role="status" aria-live="polite" hidden></div>
+
+      <div class="screen" data-screen="list" hidden>
+        <div class="head"><h2 id="listTitle">Servers</h2><div class="head-acts"><button type="button" class="btn ghost" id="addFav" hidden>Add server</button><button type="button" class="btn flat" id="refresh">↻ Refresh</button></div></div>
+        <div class="mark"><i></i></div>
+        <div class="toolbar">
+          <input class="input search" id="q" type="search" placeholder="Search by name or mode" aria-label="Search servers">
+          <button type="button" class="chip" data-filter="compat" aria-pressed="true"><span class="ck" aria-hidden="true">✓</span>Compatible only</button>
+          <button type="button" class="chip" data-filter="full" aria-pressed="false"><span class="ck" aria-hidden="true"></span>Hide full</button>
+          <button type="button" class="chip" data-filter="empty" aria-pressed="false"><span class="ck" aria-hidden="true"></span>Hide empty</button>
+          <div class="langf" id="langF"><button type="button" class="chip" id="langBtn" aria-haspopup="true" aria-expanded="false" aria-controls="langMenu"><span id="langLabel">Any language</span><span class="caret" aria-hidden="true">▾</span></button><div class="langmenu" id="langMenu" role="group" aria-label="Server languages" hidden></div></div>
+        </div>
+        <div id="notice"></div>
+        <div class="split">
+          <div class="list" id="list"></div>
+          <div class="detail" id="detail"></div>
+        </div>
+        <div class="direct">
+          <label for="addr">Direct connect</label>
+          <input class="input mono" id="addr" placeholder="host:port" spellcheck="false" autocomplete="off" aria-describedby="addrErr">
+          <button type="button" class="btn ghost" id="addrGo">Connect</button>
+          <span class="addr-err" id="addrErr" aria-live="polite"></span>
+        </div>
+      </div>
+
+      <div class="screen" data-screen="wizard" hidden>
+        <div class="head"><h2>Welcome to DarqlineMP</h2></div>
+        <div class="mark"><i></i></div>
+        <div class="wiz">
+          <ol class="steps" id="steps" aria-label="Setup steps"></ol>
+          <div class="wpane" id="wpane"></div>
+        </div>
+      </div>
+
+      <div class="screen" data-screen="updates" hidden>
+        <div class="head"><h2>Updates</h2></div>
+        <div class="mark"><i></i></div>
+        <div class="pad" id="updPad" tabindex="-1"></div>
+      </div>
+
+      <div class="screen" data-screen="settings" hidden>
+        <div class="head"><h2>Settings</h2></div>
+        <div class="mark"><i></i></div>
+        <div class="pad" id="setPad"></div>
+      </div>
+
+      <div class="overlay" id="ov" hidden></div>
+    </section>
+  </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "serial": 2026110701,
+  "expires": 1796592000,
+  "servers": [
+    {
+      "name": "DarqlineMP",
+      "host": "play.darqline.com",
+      "port": 23277,
+      "key": "6a1f5e0c9b2d47a3f8e1c0b9d2a4e6f80123456789abcdef0fedcba987654321",
+      "language": "English, Russian",
+      "official": true
+    },
+    {
+      "name": "Example Freeroam",
+      "host": "freeroam.example.com",
+      "port": 23277,
+      "key": "d4c3b2a1f0e9d8c7b6a5948372615049382716051a2b3c4d5e6f708192a3b4c5",
+      "language": "English"
+    }
+  ]
+}

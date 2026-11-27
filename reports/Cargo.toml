@@ -1,0 +1,19 @@
+[package]
+name = "darqlinemp-reports"
+version = "0.1.0"
+description = "Receives the crash reports DarqlineMP players choose to send"
+license = "MPL-2.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "multipart"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "fs", "time", "signal", "sync"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+getrandom = "0.3"
+
+[dev-dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["multipart"] }
+# The launcher's reqwest turns on rustls without a provider across the workspace: the tests install ring, as it does.
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
