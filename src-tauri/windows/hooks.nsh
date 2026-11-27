@@ -39,7 +39,7 @@ Var DlmpLauncher
     Rename "${FILE}" "${FILE}.old"
   ${EndIf}
   ${If} ${FileExists} "${FILE}"
-    MessageBox MB_ICONSTOP "The files of DarqlineMP in $INSTDIR can't be replaced. Close DarqlineMP and run the setup again." /SD IDOK
+    MessageBox MB_ICONSTOP "Setup couldn't replace the DarqlineMP files in $INSTDIR. Close DarqlineMP and run the installer again." /SD IDOK
     Abort
   ${EndIf}
 !macroend
@@ -275,7 +275,7 @@ Var DlmpLauncher
       IntOp $5 $5 + 1
     ${LoopUntil} $5 >= 10
   ${Else}
-    MessageBox MB_ICONSTOP "The files of DarqlineMP couldn't be written to $INSTDIR. The earlier version stays." /SD IDOK
+    MessageBox MB_ICONSTOP "Setup couldn't write the new files to $INSTDIR. Your previous version is still installed." /SD IDOK
     Abort
   ${EndIf}
 !macroend

@@ -35,9 +35,9 @@ launcher shows, checks and loads into SA DE only what a manifest signed by a tru
   - The installer takes an empty folder or the folder of an earlier install: one with the launcher in it, or the one
     recorded for this account under `HKCU\Software\DarqlineMP\DarqlineMP`, which outlives an interrupted setup. Before it
     copies a file there, it makes the folder itself private: this account becomes the owner, and the folder gets a
-    protected ACL that what is made in it inherits. An empty folder is removed and made again with these permissions
-    from its first moment, as it may have stood open to others since the setup made or found it; if it can't be
-    removed, or its name is taken again, the setup stops. It then sets the uninstaller and the launcher aside as `.old`,
+    protected ACL that what is made in it inherits. The setup recreates an empty folder with these permissions, so it
+    never reuses a folder that other accounts could access; if it can't remove the folder, or the name is taken
+    again, the setup stops. It then sets the uninstaller and the launcher aside as `.old`,
     deleted after the copy, so the new copies inherit that ACL: an overwritten file would keep its own, and a hard link
     would carry the new file to another path. An `.old` already there is the backup of a setup that was cut off (a
     rename is atomic, so it is a whole file), and the file in its place, perhaps half copied, is deleted instead. A
@@ -45,8 +45,8 @@ launcher shows, checks and loads into SA DE only what a manifest signed by a tru
     with retries, as one left behind would count as a backup at the next setup.
   - The installed launcher, before each update check and repair, checks the folder, itself and `uninstall.exe`, then
     `Cache\files\` and `client\`, top down, and makes each part that is not private so. The rule is what DarqlineMP
-    uses. The client uses all of `Cache\files\`, so it is checked whole. A `client\` with the `.darqlinemp` marker is
-    DarqlineMP's and is checked whole; without it, the folder may be shared with another program, and only the folder
+    uses. The client uses all of `Cache\files\`, so the launcher checks the entire folder. A `client\` with the
+    `.darqlinemp` marker is DarqlineMP's, and the launcher checks the entire folder; without it, the folder may be shared with another program, and only the folder
     itself, the folders in it with the marker and the version folders the launcher would run (a manifest that verifies
     and names the folder's version, the test that picks the client) are checked; a link in it is skipped, as the
     launcher neither writes nor loads through one. Other files keep their permissions. A link below the folder, a file with a second name elsewhere (a hard link) that would need a

@@ -33,8 +33,8 @@ a real copy yet, and DarqlineMP doesn't claim support for them.
    store that tries to update the game in that time can't.
 2. A running `SanAndreas.exe` without DarqlineMP has to be closed first; one with DarqlineMP is taken over through its
    [channel](client-channel.md).
-3. The copy is started as the table says. A copy may exit and have its store start a new process of it: while no copy
-   runs, the session view has `handoff: true` and the launcher waits for the next new `SanAndreas.exe`.
+3. The copy is started as the table says. The store may restart the game in a new process. During this handoff, the session
+   view has `handoff: true` and the launcher waits for the next new `SanAndreas.exe`.
 4. Every new `SanAndreas.exe` must run from the checked executable (its image path is compared after making both
    canonical). Any other copy fails the launch with `wrong_copy`, and the client is never loaded into it. The same check
    runs before every connection to the client's channel, with the process's Windows account. Windows no longer reports
