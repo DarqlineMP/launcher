@@ -173,6 +173,11 @@ the announced one; before that the launcher refuses one signed for another chann
 downloads `launcher.json` (up to 64 KiB) and the installer (up to 64 MiB) itself, over HTTPS only, and hands both to
 the updater. Only the launcher that runs from the folder its installed-programs entry names updates itself.
 
+A release can move launchers to another channel: the installer is built for the new channel, and its `launcher.json`
+in the old channel carries a second signature that names the old channel. Launchers of the old channel install it
+like any update and follow the new channel from then on. A client manifest is never moved: each channel signs its
+own.
+
 An offer is signed for 90 days. A channel with no new version signs its manifest again before that (`refresh`) and
 publishes a new `launcher.json` the same way; an offer that has expired leaves the installed versions working.
 
