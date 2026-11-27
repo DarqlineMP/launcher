@@ -33,6 +33,10 @@ jobs:
           node-version: 22
           cache: npm
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      # Only main saves the cache; pull requests, including those from forks, only restore it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: npm ci --include=dev
       - run: npm audit --include=dev --audit-level=low
       - uses: biomejs/setup-biome@77af1e9ce0cc32955e83b0c3e30c28ae3b81cab7 # v2
