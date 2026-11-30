@@ -1,6 +1,6 @@
 [package]
 name = "darqlinemp-launcher"
-version = "0.1.0-alpha.13"
+version = "0.1.0-alpha.14"
 description = "DarqlineMP launcher"
 license = "MPL-2.0"
 edition = "2024"
@@ -46,7 +46,7 @@ tauri-plugin-updater = "2.14"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy", "multipart"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Server identity: the query answer's Ed25519 signature, the nonce, the key fingerprint, the minimum client version.
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 getrandom = "0.3"
 sha2 = "0.10"
 semver = "1"
