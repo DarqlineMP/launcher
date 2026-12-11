@@ -1,6 +1,6 @@
 [package]
 name = "darqlinemp-launcher"
-version = "0.1.0-alpha.14"
+version = "0.1.0-alpha.15"
 description = "DarqlineMP launcher"
 license = "MPL-2.0"
 edition = "2024"
