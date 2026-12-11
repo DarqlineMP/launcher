@@ -15,6 +15,7 @@ use crate::channel::{self, CHANNEL_VERSION, EndReason, FromClient, MAX_FRAME, Re
 use crate::client::Installed;
 use crate::crash::Crashes;
 use crate::credential::Budget;
+use crate::discord::{About, Activity, Presence};
 use crate::identity::{self, Decision, Expected, Key, OwnClient};
 use crate::password::Secret;
 use crate::update::{Repairing, Updates};
@@ -111,6 +112,8 @@ pub struct View {
     phase: Phase,
     /// 0..=6 while launching or connecting.
     stage: u8,
+    /// While connecting: the server is busy and the join waits for its turn, at most this many joins before it.
+    queue_ahead: Option<u16>,
     server: Option<Server>,
     nick: String,
     problem: Option<Problem>,
@@ -140,6 +143,8 @@ struct Target {
     remember: bool,
     /// `password` came from the remembered ones.
     remembered: bool,
+    /// What the Discord status says about this server: only for a listed one, whose name the list vouches for.
+    about: About,
 }
 
 /// What `play` did. Anything but `Started` leaves the session as it was: the page asks the player or explains.
@@ -209,6 +214,8 @@ struct Inner {
     launch_id: u64,
     /// The credential proofs the game process `pid` may still get, whichever pipe connection asks.
     proofs: Budget,
+    /// What the Discord status says about the current session.
+    about: About,
 }
 
 pub struct Sessions {
@@ -224,6 +231,7 @@ impl Sessions {
                 view: View {
                     phase: Phase::Idle,
                     stage: 0,
+                    queue_ahead: None,
                     server: None,
                     nick: String::new(),
                     problem: None,
@@ -240,6 +248,7 @@ impl Sessions {
                 awaiting: false,
                 launch_id: 0,
                 proofs: Budget::new(Instant::now()),
+                about: About::default(),
             }),
             publishing: Mutex::new(()),
         }
@@ -260,6 +269,8 @@ impl View {
 fn update(app: &AppHandle, change: impl FnOnce(&mut Inner)) {
     let sessions = app.state::<Sessions>();
     let mut inner = lock(&sessions.inner);
+    // Read under the session lock: a `republish` after the setting changed publishes after this change.
+    let show_server = !app.state::<Launcher>().settings().discord_hide_server;
     let was = (inner.view.phase, inner.view.game_open);
     change(&mut inner);
     inner.view.game_open = inner.pid.is_some();
@@ -268,11 +279,25 @@ fn update(app: &AppHandle, change: impl FnOnce(&mut Inner)) {
         app.state::<Updates>().release_game();
     }
     let view = inner.view.clone();
+    let activity = view.connected_at.map(|since| Activity {
+        since,
+        about: if show_server {
+            inner.about.clone()
+        } else {
+            About::default()
+        },
+    });
     // Taken before the state is let go: the page and the window see the changes in the order they were made.
     let _publishing = lock(&sessions.publishing);
     drop(inner);
     window_follows(app, was, &view);
+    app.state::<Presence>().show(activity);
     let _ = app.emit("session", view);
+}
+
+/// Sends the session to the page and Discord again, e.g. after a setting that changes what Discord shows.
+pub fn republish(app: &AppHandle) {
+    update(app, |_| {});
 }
 
 /// The icon names the server played on; the window comes back when the player has to act (a refusal, a failure: without
@@ -451,6 +476,14 @@ pub async fn play(
     let expected = expected(&app, &server.host, server.port);
     let listed = matches!(expected, Ok(Expected::Listed(_)));
     let answer = identity::query(addr).await;
+    let about = if listed {
+        About {
+            server: servers::find(&app.state::<Launcher>(), &server.host, server.port).map(|s| s.name),
+            mode: answer.as_ref().map(|a| a.mode.clone()),
+        }
+    } else {
+        About::default()
+    };
     let client = app.state::<Launcher>().client().ok().map(|c| OwnClient {
         protocol: c.manifest.protocol,
         version: c.manifest.semver(),
@@ -524,6 +557,7 @@ pub async fn play(
         remember: remember && !password.is_empty(),
         password,
         remembered,
+        about,
     };
     let running = {
         let sessions = app.state::<Sessions>();
@@ -577,6 +611,9 @@ fn connect(app: &AppHandle, target: Target, nick: String) {
         i.target = Some(target);
         if sent {
             i.awaiting = true;
+            // The client leaves the current server for this one: whatever the channel delivers next, that session is
+            // over.
+            i.view.connected_at = None;
         } else {
             fail(i, "not_connected", "");
         }
@@ -1161,6 +1198,21 @@ fn answer_channel_proof(app: &AppHandle, pid: u32, request: u32, binding: &[u8; 
     let _ = tx.send(ToClient::ChannelProof { request, signature });
 }
 
+/// Adds the mode to the status of the session that began at `since` on the listed server with `key`, once the server at
+/// `addr` answers with that key.
+fn ask_mode(app: AppHandle, addr: SocketAddrV4, key: Key, since: u64) {
+    tauri::async_runtime::spawn(async move {
+        let Some(answer) = identity::query(addr).await.filter(|a| a.key == key) else {
+            return;
+        };
+        update(&app, |i| {
+            if i.view.phase == Phase::Playing && i.view.connected_at == Some(since) {
+                i.about.mode = Some(answer.mode);
+            }
+        });
+    });
+}
+
 /// False when the connection must end for good.
 fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
     let mut keep = true;
@@ -1169,6 +1221,14 @@ fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
     let mut keep_password: Option<(Key, Secret)> = None;
     let mut forget_password_of: Option<Key> = None;
     let mut game_started = None;
+    let mut mode_of = None;
+    // Looked up before the session lock: the list of a session this launcher didn't start (it restarted mid-session).
+    let listed = match &msg {
+        FromClient::Connected {
+            server, key: Some(key), ..
+        } => servers::find_by_key(&app.state::<Launcher>(), key, server.port()),
+        _ => None,
+    };
     update(app, |i| {
         if i.pid != Some(pid) {
             return;
@@ -1202,39 +1262,72 @@ fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
                     game_started = Some(i.launch_id);
                 }
             }
-            FromClient::Stage(stage) => match stage {
-                Stage::Loading if i.view.phase == Phase::Launching => i.view.stage = 4,
-                Stage::Idle if !i.awaiting && !matches!(i.view.phase, Phase::Failed | Phase::Rejected) => {
-                    i.view.phase = Phase::Open;
-                    i.view.connected_at = None;
+            FromClient::Stage(stage) => {
+                // The client tells the place in line after each stage: a new stage leaves the line behind.
+                i.view.queue_ahead = None;
+                match stage {
+                    Stage::Loading if i.view.phase == Phase::Launching => i.view.stage = 4,
+                    Stage::Idle if !i.awaiting && !matches!(i.view.phase, Phase::Failed | Phase::Rejected) => {
+                        i.view.phase = Phase::Open;
+                        i.view.connected_at = None;
+                    }
+                    Stage::Connecting if i.awaiting => {
+                        i.view.phase = Phase::Connecting;
+                        i.view.stage = 5;
+                    }
+                    Stage::SigningIn if i.awaiting => {
+                        i.view.phase = Phase::Connecting;
+                        i.view.stage = 6;
+                    }
+                    // A join the launcher didn't ask for (SessionEnded may have been lost with the channel): the previous
+                    // session is over, and the next Connected starts a new timer.
+                    Stage::Connecting | Stage::SigningIn => i.view.connected_at = None,
+                    _ => {}
                 }
-                Stage::Connecting if i.awaiting => {
-                    i.view.phase = Phase::Connecting;
-                    i.view.stage = 5;
-                }
-                Stage::SigningIn if i.awaiting => {
-                    i.view.phase = Phase::Connecting;
-                    i.view.stage = 6;
-                }
-                _ => {}
-            },
-            FromClient::Connected(addr) => {
+            }
+            FromClient::Connected {
+                server: addr,
+                joined_at,
+                key,
+            } => {
+                // The client's own join time, the same in the Connected it repeats to every new channel connection.
+                let since = joined_at.min(now_ms());
+                let same_session = i.view.phase == Phase::Playing && i.view.connected_at == Some(since);
+                i.view.connected_at = Some(since);
                 joined_with = i.view.details.client_version.clone();
                 i.awaiting = false;
+                i.view.queue_ahead = None;
                 i.view.phase = Phase::Playing;
                 i.view.problem = None;
                 i.view.reject = None;
                 i.view.ended = None;
-                i.view.connected_at = Some(now_ms());
-                let known = i.target.as_mut().filter(|t| t.addr == addr);
-                if let Some(t) = known {
+                if let Some(t) = i.target.as_mut().filter(|t| t.addr == addr) {
+                    i.about = t.about.clone();
                     joined = Some((t.server.clone(), t.key, t.listed));
                     // The password is no longer needed after the client confirms the join.
                     let password = std::mem::take(&mut t.password);
                     if t.remember {
                         keep_password = Some((t.key, password));
                     }
+                } else if let (Some(listed), Some(key)) = (listed, key) {
+                    // The client joined with the listed server's key, so the list vouches for its name; the mode
+                    // follows from the server's answer. The same session (the same frame, so the same key) repeated to a
+                    // new channel connection keeps the mode it already has.
+                    let mode = std::mem::take(&mut i.about.mode).filter(|_| same_session);
+                    if mode.is_none() {
+                        mode_of = Some((addr, key, since));
+                    }
+                    i.view.server = Some(Server {
+                        host: listed.host,
+                        port: listed.port,
+                        name: Some(listed.name.clone()),
+                    });
+                    i.about = About {
+                        server: Some(listed.name),
+                        mode,
+                    };
                 } else {
+                    i.about = About::default();
                     i.view.server = Some(Server {
                         host: addr.ip().to_string(),
                         port: addr.port(),
@@ -1248,6 +1341,7 @@ fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
                 ban_seconds,
             } => {
                 i.awaiting = false;
+                i.view.queue_ahead = None;
                 i.view.phase = Phase::Rejected;
                 // A remembered password the server no longer takes is forgotten: the next Play asks.
                 let remembered = reason == RejectReason::WrongPassword
@@ -1270,6 +1364,11 @@ fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
                     remembered,
                 });
             }
+            FromClient::Queued { ahead } => {
+                if i.awaiting && i.view.phase == Phase::Connecting {
+                    i.view.queue_ahead = Some(ahead);
+                }
+            }
             // Answered by `serve`.
             FromClient::CredentialRequest { .. } | FromClient::ChannelProofRequest { .. } => {}
             FromClient::SessionEnded { reason, text } => {
@@ -1287,6 +1386,9 @@ fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
     });
     if let Some((server, key, listed)) = joined {
         remember_join(app, server, key, listed);
+    }
+    if let Some((addr, key, since)) = mode_of {
+        ask_mode(app.clone(), addr, key, since);
     }
     // Saving the password is the player's convenience: a failed write keeps the join and asks again next time.
     if let Some((key, password)) = keep_password {

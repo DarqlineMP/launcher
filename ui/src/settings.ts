@@ -1,4 +1,5 @@
-// Settings: nickname (saved automatically), the SA DE installation, crash reports, versions and legal texts.
+// Settings: nickname (saved automatically), the SA DE installation, the window, the Discord status, crash reports,
+// versions and legal texts.
 import * as api from "./api";
 import { closeDialog, openDialog } from "./dialog";
 import { docDialog } from "./docs";
@@ -8,6 +9,8 @@ import { render, S } from "./state";
 import { renderInstalls } from "./wizard";
 
 let savedTimer: number | undefined;
+/** The last Discord setting save: the next one waits for it. */
+let discordSave: Promise<unknown> = Promise.resolve();
 
 export function renderSettings(): void {
   const st = S.st;
@@ -24,6 +27,8 @@ export function renderSettings(): void {
       <div class="opt"><span class="lbl">Installation<small>${st.game ? esc(api.SOURCE_NAMES[st.game.source]) : "Required to play"}</small></span>${game}<button type="button" class="btn flat" id="changeGame">Change</button></div></div>
     <div class="sec"><h4>Window</h4>
       <div class="opt"><span class="lbl">Close button<small>The launcher hides while the game is running</small></span><label class="check"><input type="checkbox" id="keepTray" ${st.closeToTray !== false ? "checked" : ""}> Keep DarqlineMP running in the notification area</label><span class="saved" id="trayMsg" role="status"></span></div></div>
+    <div class="sec"><h4>Discord</h4>
+      <div class="opt"><span class="lbl">Activity status<small>Shown while you play if the Discord app is running</small></span><label class="check"><input type="checkbox" id="discordServer" ${st.discordServer ? "checked" : ""}> Show the server and its mode</label><span class="saved" id="discordMsg" role="status"></span></div></div>
     <div class="sec"><h4>Reports</h4>
       <div class="opt"><span class="lbl">Crash reports<small>${st.reportsAvailable ? "Stored locally · sent only with your approval" : "Saved on this computer only"}</small></span><span class="val mono">%LOCALAPPDATA%\\DarqlineMP\\Crashes</span><button type="button" class="btn flat" id="openCrashes">Open folder</button></div>
       ${sending}
@@ -63,6 +68,26 @@ export function renderSettings(): void {
       keep.checked = !keep.checked;
       $("#trayMsg").textContent = "Couldn't save. Try again.";
     }
+  };
+  const discord = $<HTMLInputElement>("#discordServer");
+  discord.onchange = () => {
+    const on = discord.checked;
+    // Taken at once: saving republishes the session, and the page it redraws must show the new choice.
+    S.st.discordServer = on;
+    // Saves run in order, so quick clicks end on the last choice.
+    const save = discordSave.then(() => api.setDiscordServer(on));
+    discordSave = save.catch(() => undefined);
+    save.then(
+      () => {
+        $("#discordMsg").textContent = "✓ Saved";
+      },
+      () => {
+        if (S.st.discordServer !== on) return;
+        S.st.discordServer = !on;
+        $<HTMLInputElement>("#discordServer").checked = !on;
+        $("#discordMsg").textContent = "Couldn't save. Try again.";
+      },
+    );
   };
   $("#changeGame").onclick = () => void gameDialog();
   if (st.reportsAvailable) bindReports();

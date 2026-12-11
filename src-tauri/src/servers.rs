@@ -125,6 +125,14 @@ pub fn find(launcher: &Launcher, host: &str, port: u16) -> Option<ListedServer> 
         .find(|s| identity::address_key(&s.host, s.port) == address)
 }
 
+/// The listed server at `port` with the identity `key`: the one a client that joined with that key is on, whatever
+/// address its host resolved to.
+pub fn find_by_key(launcher: &Launcher, key: &Key, port: u16) -> Option<ListedServer> {
+    all(launcher)
+        .into_iter()
+        .find(|s| s.port == port && s.key.as_ref() == Some(key))
+}
+
 /// The key the server at `host:port` must present by the built-in list or the server list, if either names it.
 pub fn listed_key(launcher: &Launcher, host: &str, port: u16) -> Option<Key> {
     find(launcher, host, port).and_then(|s| s.key)

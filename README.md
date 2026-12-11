@@ -1,7 +1,8 @@
 # DarqlineMP launcher
 
-The Windows app players use to play DarqlineMP: it downloads and updates the client from its signed manifest, finds
-SA DE, checks the installed client, starts the game, loads the client into it and tells the client which server to join.
+The Windows app players use to play DarqlineMP, a multiplayer platform for Grand Theft Auto: San Andreas – The
+Definitive Edition: it downloads and updates the client from its signed manifest, finds the game, checks the installed
+client, starts the game, loads the client into it and tells the client which server to join.
 It also updates itself.
 
 Built with Tauri 2 (Rust) and a TypeScript UI without a framework.
@@ -67,3 +68,7 @@ npm run licenses
 
 The license covers the code and the documentation, not the DarqlineMP name or logo: see [TRADEMARKS.md](TRADEMARKS.md).
 Report a vulnerability as [SECURITY.md](SECURITY.md) describes.
+
+DarqlineMP is an independent, non-commercial project. It is not affiliated with, endorsed or sponsored by Rockstar
+Games or Take-Two Interactive. Grand Theft Auto and Grand Theft Auto: San Andreas are trademarks of Take-Two
+Interactive Software, Inc. You need your own legal copy of the game to use DarqlineMP.

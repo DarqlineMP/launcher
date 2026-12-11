@@ -39,6 +39,8 @@ pub struct LauncherState {
     reports_available: bool,
     send_reports: bool,
     installation_id: Option<String>,
+    /// The Discord status names the server and its mode.
+    discord_server: bool,
 }
 
 #[derive(Serialize)]
@@ -177,6 +179,7 @@ pub fn launcher_state(launcher: State<'_, Launcher>, updates: State<'_, Updates>
         reports_available,
         send_reports: settings.send_reports,
         installation_id: settings.installation_id,
+        discord_server: !settings.discord_hide_server,
     }
 }
 
@@ -184,6 +187,16 @@ pub fn launcher_state(launcher: State<'_, Launcher>, updates: State<'_, Updates>
 #[tauri::command]
 pub fn set_close_to_tray(launcher: State<'_, Launcher>, on: bool) -> Result<(), String> {
     launcher.update_settings(|s| s.close_to_tray = Some(on))
+}
+
+/// Whether the Discord status names the server and its mode; a session in progress shows the change at once.
+// Async so it runs off the main thread: publishing a session can wait on the main thread for the tray.
+#[tauri::command]
+pub async fn set_discord_server(app: AppHandle, on: bool) -> Result<(), String> {
+    app.state::<Launcher>()
+        .update_settings(|s| s.discord_hide_server = !on)?;
+    session::republish(&app);
+    Ok(())
 }
 
 #[tauri::command]

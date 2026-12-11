@@ -8,6 +8,7 @@ mod client;
 mod commands;
 mod crash;
 mod credential;
+mod discord;
 mod dpapi;
 mod game;
 mod identity;
@@ -126,6 +127,7 @@ fn main() {
                 list_busy: tokio::sync::Mutex::new(()),
             });
             app.manage(session::Sessions::new());
+            app.manage(discord::Presence::start());
             app.manage(crash::Crashes::new(local_dir));
             app.manage(report::Reports::default());
             app.manage(update::Updates::new());
@@ -158,6 +160,7 @@ fn main() {
             commands::check_nick,
             commands::set_nick,
             commands::set_close_to_tray,
+            commands::set_discord_server,
             commands::parse_address,
             commands::take_link,
             commands::documents,

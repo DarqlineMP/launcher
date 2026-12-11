@@ -22,6 +22,14 @@ const STARTED = 2;
 const CONNECTING = 5;
 const SIGNING_IN = 6;
 
+/** Where a join that waits for its turn stands, for the connecting stage; empty when it does not wait. */
+function queueText(v: api.SessionView): string {
+  if (v.queueAhead === null || v.stage !== CONNECTING) return "";
+  return v.queueAhead === 0
+    ? " (the server is busy: you are next)"
+    : ` (the server is busy: ${v.queueAhead} ${v.queueAhead === 1 ? "player" : "players"} ahead of you)`;
+}
+
 /** The stages to list: signing in only once a server's login holds the player, a server without one never asks. */
 function stagesShown(v: api.SessionView): string[] {
   return v.stage >= SIGNING_IN ? STAGES : STAGES.slice(0, SIGNING_IN);
@@ -179,7 +187,7 @@ function renderJoin(): void {
     live.textContent =
       v.stage === STARTED && v.handoff
         ? handoffLabel()
-        : STAGES[v.stage] + (v.stage >= CONNECTING ? ` ${v.server ? serverLabel(v.server) : ""}` : "");
+        : STAGES[v.stage] + (v.stage >= CONNECTING ? ` ${v.server ? serverLabel(v.server) : ""}` : "") + queueText(v);
   const det = $opt<HTMLDetailsElement>("#cDet");
   if (det) det.ontoggle = () => (detOpen = det.open);
   bindJoin(v, prevNick);
@@ -192,7 +200,12 @@ function stagesHtml(v: api.SessionView, name: string): string {
   const shown = stagesShown(v);
   const items = shown
     .map((t, i) => {
-      const label = i >= CONNECTING ? `${t} ${name}` : i === STARTED && v.handoff ? esc(handoffLabel()) : t;
+      const label =
+        i >= CONNECTING
+          ? `${t} ${name}${i === CONNECTING ? esc(queueText(v)) : ""}`
+          : i === STARTED && v.handoff
+            ? esc(handoffLabel())
+            : t;
       const st = i < v.stage ? "done" : i === v.stage ? "cur" : "";
       const word = { done: "Done", cur: "In progress", "": "" }[st];
       return `<li class="stg ${st}"><i aria-hidden="true"></i><span>${label}</span><span class="w">${word}</span></li>`;

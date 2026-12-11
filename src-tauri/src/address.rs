@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use darqlinemp_manifest::server_list::is_plain;
 use serde::{Deserialize, Serialize};
 use tauri::Url;
 
@@ -65,12 +66,10 @@ pub fn check(host: &str, port: u16) -> Result<(), String> {
     }
 }
 
-/// A server name the page hands to a command: at most `MAX_NAME_CHARS` characters, no control characters.
+/// A server name the page hands to a command: at most `MAX_NAME_CHARS` characters, no control or format characters.
 pub fn check_name(name: Option<&str>) -> Result<(), String> {
     match name {
-        Some(n) if n.chars().count() > MAX_NAME_CHARS || n.chars().any(char::is_control) => {
-            Err("not a server name".into())
-        }
+        Some(n) if n.chars().count() > MAX_NAME_CHARS || !is_plain(n) => Err("not a server name".into()),
         _ => Ok(()),
     }
 }
@@ -129,6 +128,9 @@ break"
             ))
             .is_err()
         );
+        for spoof in ["Official\u{202E}revreS", "Free\u{200B}roam", "\u{2066}Freeroam\u{2069}"] {
+            assert!(check_name(Some(spoof)).is_err(), "{spoof:?}");
+        }
     }
 
     fn addr(host: &str, port: u16) -> Option<ServerAddr> {

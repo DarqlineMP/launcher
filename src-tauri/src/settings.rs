@@ -30,6 +30,8 @@ pub struct Settings {
     pub send_reports: bool,
     /// Random, sent with every crash report; created by the first one sent, dropped by Reset.
     pub installation_id: Option<String>,
+    /// Leaves the server and its mode out of the Discord status, which then shows only DarqlineMP and the timer.
+    pub discord_hide_server: bool,
 }
 
 /// A server kept by its address as the player reached it; `name` is what the list or the player's link called it.

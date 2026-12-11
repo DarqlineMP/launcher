@@ -45,6 +45,8 @@ export interface LauncherState {
   sendReports: boolean;
   /** Created by the first report sent; null before that or after Reset. */
   installationId: string | null;
+  /** The Discord status names the server and its mode. */
+  discordServer: boolean;
 }
 
 export type NickError = "empty" | "invisible" | "edge_space" | "spacing" | "too_short" | "too_long" | "too_many_bytes";
@@ -223,6 +225,8 @@ export type Phase = "idle" | "launching" | "open" | "connecting" | "playing" | "
 export interface SessionView {
   phase: Phase;
   stage: number;
+  /** While connecting: the server is busy and the join waits for its turn, at most this many joins before it. */
+  queueAhead: number | null;
   server: Server | null;
   nick: string;
   problem: { kind: string; detail: string } | null;
@@ -264,6 +268,7 @@ export const launcherState = () => invoke<LauncherState>("launcher_state");
 export const checkNick = (nick: string) => invoke<NickCheck>("check_nick", { nick });
 export const setNick = (nick: string) => invoke<void>("set_nick", { nick });
 export const setCloseToTray = (on: boolean) => invoke<void>("set_close_to_tray", { on });
+export const setDiscordServer = (on: boolean) => invoke<void>("set_discord_server", { on });
 export const parseAddress = (text: string) => invoke<ServerAddr | null>("parse_address", { text });
 export const takeLink = () => invoke<ServerAddr | null>("take_link");
 /** `update`: the documents of the version waiting to be installed, not of the installed one. */

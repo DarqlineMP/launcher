@@ -31,7 +31,7 @@ Every message is one frame, all integers little-endian:
 - An unknown type is skipped by its length. New types and new reason codes may be added without a version change;
   any other change raises `CHANNEL_VERSION`.
 
-`CHANNEL_VERSION` = **5**.
+`CHANNEL_VERSION` = **6**.
 
 ## Client → launcher
 
@@ -39,13 +39,15 @@ Every message is one frame, all integers little-endian:
 |---|---|---|
 | `0x01` | Hello | `u16 channel_version`, `str client_version` (SemVer, at most 64 bytes), `u16 protocol_version` |
 | `0x02` | Stage | `u8 stage` |
-| `0x03` | Connected | `ipv4 address`, `u16 port` — the server just joined |
+| `0x03` | Connected | `ipv4 address`, `u16 port`, `u64 joined_at` (Unix milliseconds of the join), `u8 key_len` (0 or 32), `key_len` bytes of the server identity key the join asked for — the server just joined. `key_len` 0: the join asked for no key (a Debug client took the one the server presented). A Connected repeated to a new connection is the same frame, with the same `joined_at` |
 | `0x04` | Rejected | `u8 reason`, `str text` (at most 64 bytes), `u32 ban_seconds` (0 = permanent or not a ban) |
 | `0x05` | SessionEnded | `u8 reason`, `str text` (at most 64 bytes) |
 | `0x06` | CredentialRequest | `u32 request`, 32 bytes `binding` — the proof for one game connection to the server (see Credential) |
 | `0x07` | ChannelProofRequest | `u32 request`, 32 bytes `binding` — the credential's signature for one connection of the server's secure control channel (see Credential) |
+| `0x08` | Queued | `u16 ahead` — the server is busy and the join waits for its turn, with at most `ahead` joins before it (the server's protocol spec, §The join line); sent while `connecting` each time the place changes, replaced by the next stage |
 
-On every new connection the client sends Hello, then Stage, then Connected if it is in a session. A launcher that gets a
+On every new connection the client sends Hello, then Stage, then Queued if its join waits for its turn, then Connected if
+it is in a session. A launcher that gets a
 `channel_version` other than its own closes the connection and tells the player the versions don't match.
 
 Stages:
@@ -135,9 +137,9 @@ rules apply: the server key is the launcher's own, and channel proofs draw on th
 
 | File | Message |
 |---|---|
-| `hello.bin` | Hello: channel 5, client `0.1.0-alpha.1`, protocol 145 |
+| `hello.bin` | Hello: channel 6, client `0.1.0-alpha.1`, protocol 145 |
 | `stage.bin` | Stage `connecting` |
-| `connected.bin` | Connected `203.0.113.40:7777` |
+| `connected.bin` | Connected `203.0.113.40:7777` at 1800000000123 ms, key of 32 bytes `0x22` |
 | `rejected.bin` | Rejected `banned`, "cheating", 187200 s |
 | `session_ended.bin` | SessionEnded `kicked`, "afk" |
 | `credential_request.bin` | CredentialRequest 7, binding of 32 bytes `0x5A` |

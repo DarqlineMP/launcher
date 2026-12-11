@@ -5,7 +5,7 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use crate::nick;
 use crate::password::Secret;
 
-pub const CHANNEL_VERSION: u16 = 5;
+pub const CHANNEL_VERSION: u16 = 6;
 /// Largest value of a frame's length field.
 pub const MAX_FRAME: usize = 1024;
 const MAX_TEXT: usize = 64;
@@ -59,7 +59,13 @@ pub enum FromClient {
         protocol_version: u16,
     },
     Stage(Stage),
-    Connected(SocketAddrV4),
+    /// The client joined `server` at `joined_at` (Unix milliseconds), asking for the identity `key`; None when it took
+    /// the one the server presented. Repeated to every new channel connection while the session lasts.
+    Connected {
+        server: SocketAddrV4,
+        joined_at: u64,
+        key: Option<[u8; 32]>,
+    },
     Rejected {
         reason: RejectReason,
         text: String,
@@ -78,6 +84,10 @@ pub enum FromClient {
     ChannelProofRequest {
         request: u32,
         binding: [u8; 32],
+    },
+    /// The server is busy and the join waits for its turn, with at most `ahead` joins before it.
+    Queued {
+        ahead: u16,
     },
 }
 
@@ -167,6 +177,9 @@ impl<'a> Reader<'a> {
     fn u16(&mut self) -> Result<u16, Malformed> {
         Ok(u16::from_le_bytes(self.take(2)?.try_into().expect("2 bytes")))
     }
+    fn u64(&mut self) -> Result<u64, Malformed> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into().expect("8 bytes")))
+    }
     fn u32(&mut self) -> Result<u32, Malformed> {
         Ok(u32::from_le_bytes(self.take(4)?.try_into().expect("4 bytes")))
     }
@@ -199,7 +212,14 @@ pub fn decode_from_client(body: &[u8]) -> Result<Option<FromClient>, Malformed> 
         0x02 => FromClient::Stage(Stage::from_u8(r.u8()?)),
         0x03 => {
             let ip = r.ipv4()?;
-            FromClient::Connected(SocketAddrV4::new(ip, r.u16()?))
+            let server = SocketAddrV4::new(ip, r.u16()?);
+            let joined_at = r.u64()?;
+            let key = match r.u8()? {
+                0 => None,
+                32 => Some(r.take(32)?.try_into().expect("32 bytes")),
+                _ => return Err(Malformed),
+            };
+            FromClient::Connected { server, joined_at, key }
         }
         0x04 => FromClient::Rejected {
             reason: RejectReason::from_u8(r.u8()?),
@@ -218,6 +238,7 @@ pub fn decode_from_client(body: &[u8]) -> Result<Option<FromClient>, Malformed> 
             request: r.u32()?,
             binding: r.take(32)?.try_into().expect("32 bytes"),
         },
+        0x08 => FromClient::Queued { ahead: r.u16()? },
         _ => return Ok(None),
     };
     r.end()?;
@@ -305,10 +326,18 @@ fn encode_from_client(msg: &FromClient) -> Vec<u8> {
             b.extend_from_slice(&protocol_version.to_le_bytes());
         }
         FromClient::Stage(s) => b.extend_from_slice(&[0x02, s.to_u8()]),
-        FromClient::Connected(addr) => {
+        FromClient::Connected { server, joined_at, key } => {
             b.push(0x03);
-            b.extend_from_slice(&addr.ip().octets());
-            b.extend_from_slice(&addr.port().to_le_bytes());
+            b.extend_from_slice(&server.ip().octets());
+            b.extend_from_slice(&server.port().to_le_bytes());
+            b.extend_from_slice(&joined_at.to_le_bytes());
+            match key {
+                Some(key) => {
+                    b.push(32);
+                    b.extend_from_slice(key);
+                }
+                None => b.push(0),
+            }
         }
         FromClient::Rejected {
             reason,
@@ -333,6 +362,10 @@ fn encode_from_client(msg: &FromClient) -> Vec<u8> {
             b.extend_from_slice(&request.to_le_bytes());
             b.extend_from_slice(binding);
         }
+        FromClient::Queued { ahead } => {
+            b.push(0x08);
+            b.extend_from_slice(&ahead.to_le_bytes());
+        }
     }
     frame(b)
 }
@@ -344,6 +377,7 @@ mod tests {
     use super::*;
 
     const SERVER: SocketAddrV4 = SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 40), 7777);
+    const JOINED_AT: u64 = 1_800_000_000_123;
 
     fn fixtures() -> PathBuf {
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../docs/fixtures/channel")
@@ -360,7 +394,14 @@ mod tests {
                 },
             ),
             ("stage", FromClient::Stage(Stage::Connecting)),
-            ("connected", FromClient::Connected(SERVER)),
+            (
+                "connected",
+                FromClient::Connected {
+                    server: SERVER,
+                    joined_at: JOINED_AT,
+                    key: Some([0x22; 32]),
+                },
+            ),
             (
                 "rejected",
                 FromClient::Rejected {
@@ -390,6 +431,7 @@ mod tests {
                     binding: crate::credential::tests::GOLDEN_BINDING,
                 },
             ),
+            ("queued", FromClient::Queued { ahead: 0x0123 }),
         ]
     }
 
@@ -486,6 +528,20 @@ mod tests {
             decode_from_client(&[0x02, 9]),
             Ok(Some(FromClient::Stage(Stage::Other(9))))
         );
+        let mut connected = vec![0x03, 203, 0, 113, 40, 0x61, 0x1e];
+        connected.extend(JOINED_AT.to_le_bytes());
+        assert_eq!(
+            decode_from_client(&[connected.as_slice(), &[0]].concat()),
+            Ok(Some(FromClient::Connected {
+                server: SERVER,
+                joined_at: JOINED_AT,
+                key: None
+            })),
+            "joined without asking for a key"
+        );
+        connected.push(16);
+        connected.extend([0; 16]);
+        assert_eq!(decode_from_client(&connected), Err(Malformed), "a key is 0 or 32 bytes");
         let mut short = vec![0x06];
         short.extend([0; 43]);
         assert_eq!(
