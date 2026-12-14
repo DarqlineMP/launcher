@@ -15,7 +15,7 @@ Built with Tauri 2 (Rust) and a TypeScript UI without a framework.
 | `src-tauri/windows/hooks.nsh` | The uninstaller step that removes the downloaded client |
 | `ui/` | The web UI, built by Vite into `dist/` |
 | `manifest/` | The client manifest and server list library and the `darqlinemp-manifest` tool |
-| `reports/` | `darqlinemp-reports`, the service behind `api.darqline.com` that receives the crash reports players choose to send |
+| `reports/` | `darqlinemp-reports`, the service behind `api.darqline.com` that receives the crash reports players choose to send; a `reports-v<version>` tag publishes it as the image `ghcr.io/darqlinemp/reports:<version>` |
 | `docs/` | [Client channel](docs/client-channel.md), [client manifest](docs/client-manifest.md), [game installations](docs/game-installations.md), [server list](docs/server-list.md) and [crash report](docs/crash-reports.md) specs; fixtures of the channel, the server query and the list |
 
 ## Build
