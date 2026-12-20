@@ -1,8 +1,8 @@
 # Client channel
 
 The launcher and the DarqlineMP client inside a running SA DE talk over a local named pipe. The launcher tells the
-client which server to join and proves this computer's credential for it; the client reports how joining goes and when
-the session ends. Nothing else crosses this channel.
+client which server to join and proves this computer's credential for it; the client reports how joining goes, when the
+session ends, and a move to another server the player agreed to. Nothing else crosses this channel.
 
 ## Transport
 
@@ -45,6 +45,7 @@ Every message is one frame, all integers little-endian:
 | `0x06` | CredentialRequest | `u32 request`, 32 bytes `binding` — the proof for one game connection to the server (see Credential) |
 | `0x07` | ChannelProofRequest | `u32 request`, 32 bytes `binding` — the credential's signature for one connection of the server's secure control channel (see Credential) |
 | `0x08` | Queued | `u16 ahead` — the server is busy and the join waits for its turn, with at most `ahead` joins before it (the server's protocol spec, §The join line); sent while `connecting` each time the place changes, replaced by the next stage |
+| `0x09` | Redirect | `str host` (at most 253 bytes), `u16 port`, `str password` (at most 64 bytes, empty: none) — the server the player is on offered a move to `host:port`, and the player agreed in the game (the server's protocol spec, §Moving to another server). An empty `host` is the host the current server was joined by |
 
 On every new connection the client sends Hello, then Stage, then Queued if its join waits for its turn, then Connected if
 it is in a session. A launcher that gets a
@@ -87,6 +88,22 @@ SessionEnded reasons:
 | 2 | `kicked` | The server's reason, if any |
 | 3 | `timed_out` | — The server stopped answering |
 | 4 | `link_lost` | — The server stopped acknowledging |
+
+A **Redirect** is a Play of `host:port`, sent only while the client is `playing`: the launcher resolves the host, asks the
+server for its identity and applies the same checks as a join from its list. When nothing needs the player, it sends
+Connect, and the client leaves the current server. Otherwise the player stays where they are, and the launcher's window
+comes up without taking the focus, with the dialog a Play would show: a server not joined before, a changed or rotated
+key, a server listed at another address, a password, an incompatible version. A host that does not resolve shows the
+problem in the window and leaves the session as it is. The answers the player gives in that window go on with the
+move, a Join of the address where the server is listed too. If by the time the move would send Connect the client has
+left the session it was sent from, the move is dropped, also after a dialog: it switches no other session, starts no
+game, and the window says the move was dropped.
+The password of a Redirect is used only by that move, its Play and the Plays of its dialogs, until one sends Connect,
+and is never remembered; a Play the player starts from the list goes without it. An empty `host` is the host the launcher
+joined the current server by; for a session it did not start, such as after a restart of the launcher, it is the one
+host the launcher remembers the server's key under on that port, or the server's IP address when it remembers none or
+several. A host that is neither empty nor a DNS name or an IPv4 address of ASCII letters, digits, `-` and `.`, a port
+of 0 or a password with a control character is malformed. A Redirect while the client is not `playing` is ignored.
 
 ## Launcher → client
 
@@ -144,6 +161,7 @@ rules apply: the server key is the launcher's own, and channel proofs draw on th
 | `session_ended.bin` | SessionEnded `kicked`, "afk" |
 | `credential_request.bin` | CredentialRequest 7, binding of 32 bytes `0x5A` |
 | `channel_proof_request.bin` | ChannelProofRequest 8, binding of 32 bytes `0x6B` |
+| `redirect.bin` | Redirect `play.example.net:7778`, password `пароль` |
 | `connect.bin` | Connect `203.0.113.40:7777`, nick `Владислав_K`, key of 32 bytes `0x11`, password `пароль` |
 | `disconnect.bin` | Disconnect |
 | `quit.bin` | Quit |

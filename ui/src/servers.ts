@@ -20,6 +20,7 @@ interface Row {
   name: string;
   reported: boolean;
   official: boolean;
+  /** The list's language; the server's own report when the list names none or doesn't list the server. */
   language: string;
   listed: boolean;
   probe: api.ProbeAnswer | null | undefined;
@@ -40,6 +41,14 @@ let queued: { rows: Row[]; resort: boolean } | null = null;
 const ids = new Map<string, api.IdentityLine>();
 
 const addrOf = (s: { host: string; port: number }) => `${s.host}:${s.port}`;
+/** A server link as the panel shows it: without the scheme and a bare trailing slash. */
+const linkText = (url: string) => url.replace(/^https:\/\//, "").replace(/\/$/, "");
+/** `id` lets a redraw give the focus back to the link; it names the server, so the focus never lands on the same link
+ * of a server selected in its place. */
+const linkLine = (title: string, id: string, url: string) =>
+  url
+    ? `<dt>${title}</dt><dd><button type="button" class="link srvlink" id="${esc(id)}" data-url="${esc(url)}" data-tip="${esc(url)}">${esc(linkText(url))}</button></dd>`
+    : "";
 const addrLine = (s: { host: string; port: number }) =>
   `<div class="addrline"><span class="host" data-tip="${esc(addrOf(s))}" data-tip-clip>${esc(s.host)}</span><span class="port">:${s.port}</span></div>`;
 const fmtWhen = (ms: number) =>
@@ -47,17 +56,20 @@ const fmtWhen = (ms: number) =>
 
 function rowsOf(tab: Tab): Row[] {
   const listed = new Map(S.servers.map((s) => [addrKey(s), s]));
-  const fromListed = (s: api.ListedServer): Row => ({
-    key: addrKey(s),
-    host: s.host,
-    port: s.port,
-    name: s.name,
-    reported: false,
-    official: s.official,
-    language: s.language,
-    listed: true,
-    probe: S.probes.get(addrKey(s)),
-  });
+  const fromListed = (s: api.ListedServer): Row => {
+    const probe = S.probes.get(addrKey(s));
+    return {
+      key: addrKey(s),
+      host: s.host,
+      port: s.port,
+      name: s.name,
+      reported: false,
+      official: s.official,
+      language: s.language || (probe?.language ?? ""),
+      listed: true,
+      probe,
+    };
+  };
   const fromSaved = (v: api.SavedServer): Row => {
     const known = listed.get(addrKey(v));
     if (known) return fromListed(known);
@@ -69,7 +81,7 @@ function rowsOf(tab: Tab): Row[] {
       name: v.name ?? probe?.name ?? addrOf(v),
       reported: !v.name && !!probe,
       official: false,
-      language: "",
+      language: probe?.language ?? "",
       listed: false,
       probe,
     };
@@ -520,7 +532,7 @@ function renderDetail(r: Row): void {
     ${addrLine(r)}
     ${p?.mode ? `<div class="modeline" data-tip="${esc(p.mode)}" data-tip-clip>${esc(p.mode)}</div>` : ""}
     ${id ? idLineHtml(id, changed) : ""}
-    <dl class="kv">${kv}${r.language ? `<dt>Language</dt><dd>${esc(r.language)}</dd>` : ""}${pwLine}</dl>
+    <dl class="kv">${kv}${p?.map ? `<dt>Map</dt><dd>${esc(p.map)}</dd>` : ""}${r.language ? `<dt>Language</dt><dd>${esc(r.language)}</dd>` : ""}${changed ? "" : `${linkLine("Website", `lnkSite-${r.key}`, p?.website ?? "")}${linkLine("Discord", `lnkDiscord-${r.key}`, p?.discord ?? "")}`}${pwLine}</dl>
     ${call}
     <details class="tech"><summary>Technical details</summary><div class="tbody">
       <span>Protocol: ${p ? p.protocol : "unknown"}${client ? ` (client ${client})` : ""}</span>
@@ -545,6 +557,18 @@ function renderDetail(r: Row): void {
     render();
     $opt("#fav")?.focus();
   };
+  for (const b of $$<HTMLButtonElement>("#detail .srvlink"))
+    b.onclick = async () => {
+      try {
+        await api.openServerLink(b.dataset.url ?? "");
+      } catch (err) {
+        openDialog(
+          `<h3 id="dlgTitle">Couldn't open the link</h3><p class="m0">${esc(String(err))}</p><div class="row-end"><button type="button" class="btn primary" id="lnOk" data-autofocus>Close</button></div>`,
+          { onEscape: closeDialog },
+        );
+        $("#lnOk").onclick = closeDialog;
+      }
+    };
   const rk = $opt("#revKey");
   if (rk) rk.onclick = () => startJoin(toServer(r));
   const pf = $opt("#pwForget");

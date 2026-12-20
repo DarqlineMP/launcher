@@ -231,10 +231,28 @@ fn as_folder(dir: &Path) -> OsString {
 
 /// Opens a folder in File Explorer.
 pub fn open_folder(dir: &Path) -> Result<(), String> {
-    let dir = wide(&as_folder(dir));
+    shell_open(&as_folder(dir))
+}
+
+/// Opens a link in the default browser. The caller has checked it: the shell runs whatever `target` names.
+pub fn open_link(url: &str) -> Result<(), String> {
+    shell_open(OsStr::new(url))
+}
+
+fn shell_open(target: &OsStr) -> Result<(), String> {
+    let target = wide(target);
     let verb = wide(OsStr::new("open"));
     // SAFETY: null-terminated wide strings that outlive the call.
-    let result = unsafe { ShellExecuteW(null_mut(), verb.as_ptr(), dir.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    let result = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            verb.as_ptr(),
+            target.as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        )
+    };
     if result as usize > 32 {
         Ok(())
     } else {

@@ -17,10 +17,13 @@ pub type Key = [u8; 32];
 
 const QUERY_ID: u8 = 0xFF;
 const QUERY_MAGIC: &[u8; 4] = b"DQRY";
-const QUERY_VERSION: u8 = 1;
-const REQUEST_LEN: usize = 512;
+const QUERY_VERSION: u8 = 2;
+// Long enough for the answer with the listing fields: an answer is never larger than its request.
+const REQUEST_LEN: usize = 1024;
 const CONTEXT: &[u8] = b"DarqlineMP query\0";
 const NONCE_LEN: usize = 32;
+const MAP_LEN: usize = 32;
+const LANGUAGE_LEN: usize = 48;
 const HEAD_LEN: usize = 6 + 32;
 const SIGNED_HEAD_LEN: usize = HEAD_LEN + 64;
 const ATTEMPTS: u32 = 3;
@@ -43,6 +46,12 @@ pub struct Answer {
     /// How the server says its identity came to `key`, oldest first; unchecked until `rotated_from`. Empty from a
     /// server that never rotated its key or predates rotation.
     pub rotations: Vec<Rotation>,
+    /// The server's listing fields; empty when unset, broken, or from a server that predates them. The links are
+    /// checked (`website_ok`, `discord_ok`), so the list may open them.
+    pub map: String,
+    pub language: String,
+    pub website: String,
+    pub discord: String,
     pub ping_ms: u32,
 }
 
@@ -111,7 +120,17 @@ pub fn parse_answer(buf: &[u8], nonce: &[u8; NONCE_LEN]) -> Option<Answer> {
     let players = r.u16()?;
     let max_players = r.u16()?;
     let flags = r.take(1).map_or(0, |b| b[0]);
-    let rotations = r.rotations().unwrap_or_default();
+    let rotations = r.rotations();
+    // The listing fields follow the rotations; each one that is missing, too long or not what it should be stays empty,
+    // and so do those after it.
+    let mut field = |ok: fn(&str) -> bool| {
+        rotations.as_ref()?;
+        r.str().filter(|s| s.is_empty() || ok(s))
+    };
+    let map = field(|s| s.len() <= MAP_LEN);
+    let language = map.as_ref().and_then(|_| field(|s| s.len() <= LANGUAGE_LEN));
+    let website = language.as_ref().and_then(|_| field(website_ok));
+    let discord = website.as_ref().and_then(|_| field(discord_ok));
     Some(Answer {
         key,
         protocol,
@@ -122,9 +141,57 @@ pub fn parse_answer(buf: &[u8], nonce: &[u8; NONCE_LEN]) -> Option<Answer> {
         players,
         max_players,
         password: flags & 1 != 0,
-        rotations,
+        rotations: rotations.unwrap_or_default(),
+        map: map.unwrap_or_default(),
+        language: language.unwrap_or_default(),
+        website: website.unwrap_or_default(),
+        discord: discord.unwrap_or_default(),
         ping_ms: 0,
     })
+}
+
+/// A website link the list may open: `https://` and a DNS name, an optional port and path, at most 128 bytes of URL
+/// characters; no IP address and no credentials. The server applies the same rules to its config.
+pub fn website_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    if url.len() > 128 {
+        return false;
+    }
+    let (authority, path) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let (host, port) = match authority.split_once(':') {
+        Some((host, port)) => (host, Some(port)),
+        None => (authority, None),
+    };
+    let port_ok = port.is_none_or(|p| p.bytes().all(|b| b.is_ascii_digit()) && p.parse::<u16>().is_ok_and(|n| n > 0));
+    let labels: Vec<&str> = host.split('.').collect();
+    let label_ok = |l: &&str| {
+        (1..=63).contains(&l.len())
+            && l.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+    };
+    let dns_name = labels.len() >= 2
+        && labels.iter().all(label_ok)
+        && labels
+            .last()
+            .is_some_and(|tld| tld.bytes().all(|b| b.is_ascii_alphabetic()));
+    let p = path.as_bytes();
+    let path_ok = p.iter().enumerate().all(|(i, &c)| match c {
+        b'%' => p.get(i + 1..i + 3).is_some_and(|h| h.iter().all(u8::is_ascii_hexdigit)),
+        _ => c.is_ascii_alphanumeric() || b"-._~:/?#[]@!$&'()*+,;=".contains(&c),
+    });
+    dns_name && port_ok && path_ok
+}
+
+/// A Discord invite the list may open: `https://discord.gg/<code>` or `https://discord.com/invite/<code>`, a code of
+/// 2 to 32 letters, digits and hyphens.
+pub fn discord_ok(url: &str) -> bool {
+    let code = url
+        .strip_prefix("https://discord.gg/")
+        .or_else(|| url.strip_prefix("https://discord.com/invite/"));
+    code.is_some_and(|c| (2..=32).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
 }
 
 struct Body<'a> {
@@ -310,6 +377,18 @@ impl Store {
             since: pin.since,
             listed: pin.listed,
         })
+    }
+
+    /// The one host this computer remembers `key` under on `port`; None for none or several.
+    pub fn host_of(&self, key: &Key, port: u16) -> Option<String> {
+        let pins = self.pins.as_ref().ok()?;
+        let suffix = format!(":{port}");
+        let mut hosts = pins
+            .iter()
+            .filter(|p| from_hex(&p.key).as_ref() == Some(key))
+            .filter_map(|p| p.address.strip_suffix(&suffix));
+        let host = hosts.next()?;
+        hosts.next().is_none().then(|| host.to_string())
     }
 
     pub fn remember(&mut self, address: &str, saved: Saved) -> Result<(), String> {

@@ -216,6 +216,50 @@ struct Inner {
     proofs: Budget,
     /// What the Discord status says about the current session.
     about: About,
+    /// The password of the move the player last agreed to, for the plays of that server until one sends Connect.
+    moved: Option<Moved>,
+    /// Numbers the moves (`Moved::offer`).
+    offers: u64,
+}
+
+/// A move to another server the player agreed to in the game (the server's protocol spec, §Moving to another server).
+struct Moved {
+    host: String,
+    port: u16,
+    password: Secret,
+    /// The session the move was offered in: the password goes with it.
+    from: Leaving,
+    /// Which move this is, so that a Play of an earlier one changes nothing of it.
+    offer: u64,
+    /// Where the listed server the move's target answered as is listed (`identity::address_key`): the window's Join of
+    /// that address goes on with the move.
+    listed_at: Option<String>,
+}
+
+/// The move a Play goes on with.
+#[derive(Clone, Copy)]
+struct OnMove {
+    from: Leaving,
+    offer: u64,
+}
+
+/// Why a move does not go on: the game left the session it was offered in.
+const MOVE_DROPPED: &str = "The move was dropped: the game is no longer on the server that offered it.";
+
+/// The session a move leaves, as the game process and the moment it joined (`connected_at`): a move joins only while
+/// the game is still in that session, not in a later one on the same server.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Leaving {
+    pid: u32,
+    since: u64,
+}
+
+impl Leaving {
+    fn current(inner: &Inner) -> Option<Leaving> {
+        let pid = inner.pid?;
+        let since = inner.view.connected_at.filter(|_| inner.view.phase == Phase::Playing)?;
+        Some(Leaving { pid, since })
+    }
 }
 
 pub struct Sessions {
@@ -249,6 +293,8 @@ impl Sessions {
                 launch_id: 0,
                 proofs: Budget::new(Instant::now()),
                 about: About::default(),
+                moved: None,
+                offers: 0,
             }),
             publishing: Mutex::new(()),
         }
@@ -451,7 +497,49 @@ pub async fn play(
     password: Option<String>,
     remember: bool,
 ) -> Result<PlayOutcome, String> {
-    let password = password.map(Secret::new);
+    join(app, server, password, remember, None).await
+}
+
+/// `play` of the server a move the player agreed to in the game goes to, from the window's dialogs of that move: the
+/// move's password goes with it, and it joins only while the game is still in the session the move came from.
+pub async fn play_move(
+    app: AppHandle,
+    server: Server,
+    password: Option<String>,
+    remember: bool,
+) -> Result<PlayOutcome, String> {
+    let on_move = {
+        let sessions = app.state::<Sessions>();
+        let inner = lock(&sessions.inner);
+        let now = Leaving::current(&inner);
+        inner
+            .moved
+            .as_ref()
+            .filter(|m| moves_to(m, &server) && now == Some(m.from))
+            .map(|m| OnMove {
+                from: m.from,
+                offer: m.offer,
+            })
+    };
+    let Some(on_move) = on_move else {
+        return Err(MOVE_DROPPED.into());
+    };
+    join(app, server, password, remember, Some(on_move)).await
+}
+
+/// `play`, or with `on_move` the Play of a move: it ends no session but the one it leaves, and starts no game.
+async fn join(
+    app: AppHandle,
+    server: Server,
+    password: Option<String>,
+    remember: bool,
+    on_move: Option<OnMove>,
+) -> Result<PlayOutcome, String> {
+    let leaving = on_move.map(|m| m.from);
+    // The move's password is for the move: a Play the player starts from the list goes without it.
+    let password = password
+        .map(Secret::new)
+        .or_else(|| on_move.and_then(|m| moved_password(&app, &server, m.offer)));
     let nick = app.state::<Launcher>().settings().nick;
     if !nick::check(&nick).is_empty() {
         return Err("invalid nickname".into());
@@ -467,6 +555,9 @@ pub async fn play(
         }
     }
     let Some(addr) = resolve(&server.host, server.port).await else {
+        if leaving.is_some() {
+            return Err(format!("The server address {} wasn't found.", server.host));
+        }
         update(&app, |i| {
             i.view.server = Some(server.clone());
             fail(i, "address", server.host.clone());
@@ -532,7 +623,12 @@ pub async fn play(
             });
         }
         Decision::NoAnswer => return Ok(PlayOutcome::NoAnswer),
-        Decision::ListedElsewhere { host, port } => return Ok(PlayOutcome::ListedElsewhere { host, port }),
+        Decision::ListedElsewhere { host, port } => {
+            if let Some(m) = on_move {
+                move_listed_at(&app, m.offer, &host, port);
+            }
+            return Ok(PlayOutcome::ListedElsewhere { host, port });
+        }
         Decision::Incompatible { server_newer } => return Ok(PlayOutcome::Incompatible { server_newer }),
         Decision::StoreBroken(detail) => return Ok(PlayOutcome::StoreBroken { detail }),
     };
@@ -562,11 +658,16 @@ pub async fn play(
     let running = {
         let sessions = app.state::<Sessions>();
         let mut inner = lock(&sessions.inner);
+        if leaving.is_some_and(|l| Leaving::current(&inner) != Some(l)) {
+            return Err(MOVE_DROPPED.into());
+        }
         inner.view.nick = nick.clone();
         inner.pid.is_some()
     };
     if running {
-        connect(&app, target, nick);
+        if !connect(&app, target, nick, leaving) {
+            return Err(MOVE_DROPPED.into());
+        }
     } else {
         let id = {
             let sessions = app.state::<Sessions>();
@@ -590,9 +691,112 @@ pub async fn play(
     Ok(PlayOutcome::Started)
 }
 
-/// Sends Connect to the running client (switching servers if it is on one).
-fn connect(app: &AppHandle, target: Target, nick: String) {
+/// Whether `server` is where the move `m` goes.
+fn moves_to(m: &Moved, server: &Server) -> bool {
+    let to = identity::address_key(&server.host, server.port);
+    to == identity::address_key(&m.host, m.port) || m.listed_at.as_ref() == Some(&to)
+}
+
+/// Lets move `offer`, if it is still the one the player agreed to last, go on at `host:port`, where the server that
+/// answered for it is listed.
+fn move_listed_at(app: &AppHandle, offer: u64, host: &str, port: u16) {
+    let sessions = app.state::<Sessions>();
+    let mut inner = lock(&sessions.inner);
+    if let Some(m) = inner.moved.as_mut().filter(|m| m.offer == offer) {
+        m.listed_at = Some(identity::address_key(host, port));
+    }
+}
+
+/// The password of move `offer`, if it is still the one the player agreed to last, `server` is where it goes, and the
+/// game is still in the session the move came from.
+fn moved_password(app: &AppHandle, server: &Server, offer: u64) -> Option<Secret> {
+    let sessions = app.state::<Sessions>();
+    let inner = lock(&sessions.inner);
+    let now = Leaving::current(&inner);
+    let m = inner
+        .moved
+        .as_ref()
+        .filter(|m| m.offer == offer && moves_to(m, server) && now == Some(m.from))?;
+    (!m.password.is_empty()).then(|| m.password.clone())
+}
+
+/// What the page shows of a move the player agreed to in the game when it needs them: the outcome of its Play, or why
+/// it could not start.
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+struct RedirectView {
+    server: Server,
+    outcome: Option<PlayOutcome>,
+    problem: Option<String>,
+}
+
+/// A move to another server the player agreed to in the game (the server's protocol spec, §Moving to another server):
+/// a Play of that server, with every identity check of one; what needs the player comes up in the window without
+/// taking the focus from the game.
+/// Only from the client in a session: an empty `host` is the host that session was joined by.
+fn redirect(app: &AppHandle, pid: u32, host: String, port: u16, password: Secret) {
+    let (server, on_move) = {
+        let sessions = app.state::<Sessions>();
+        let mut inner = lock(&sessions.inner);
+        let current = inner.view.server.clone();
+        let from = Leaving::current(&inner).filter(|l| l.pid == pid);
+        let (Some(current), Some(from)) = (current, from) else {
+            return;
+        };
+        let host = if host.is_empty() {
+            current.host.clone()
+        } else {
+            host.to_ascii_lowercase()
+        };
+        inner.offers += 1;
+        let offer = inner.offers;
+        inner.moved = Some(Moved {
+            host: host.clone(),
+            port,
+            password,
+            from,
+            offer,
+            listed_at: None,
+        });
+        (host, OnMove { from, offer })
+    };
+    let name = servers::find(&app.state::<Launcher>(), &server, port).map(|s| s.name);
+    let server = Server {
+        host: server,
+        port,
+        name,
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let view = match join(app.clone(), server.clone(), None, false, Some(on_move)).await {
+            Ok(PlayOutcome::Started) => return,
+            Ok(outcome) => RedirectView {
+                server,
+                outcome: Some(outcome),
+                problem: None,
+            },
+            Err(problem) => RedirectView {
+                server,
+                outcome: None,
+                problem: Some(problem),
+            },
+        };
+        let _ = app.emit("redirect", view);
+        crate::tray::show(&app, false);
+    });
+}
+
+/// Sends Connect to the running client (switching servers if it is on one). With `leaving`, only while the game is
+/// still in that session: checked under the same lock as the send, so no other join slips in between. False when the
+/// game left that session.
+fn connect(app: &AppHandle, target: Target, nick: String, leaving: Option<Leaving>) -> bool {
+    let mut left = false;
     update(app, |i| {
+        if leaving.is_some_and(|l| Leaving::current(i) != Some(l)) {
+            left = true;
+            return;
+        }
+        i.moved = None; // a move's password is for the plays before this Connect
         i.view.server = Some(target.server.clone());
         i.view.problem = None;
         i.view.reject = None;
@@ -618,6 +822,7 @@ fn connect(app: &AppHandle, target: Target, nick: String) {
             fail(i, "not_connected", "");
         }
     });
+    !left
 }
 
 /// The same server again with a new nickname, after `name_taken` or `invalid_name`; SA DE stays open.
@@ -633,7 +838,7 @@ pub fn retry(app: &AppHandle, nick: String) -> Result<(), String> {
         inner.target.take()
     };
     let target = target.ok_or("no server to retry")?;
-    connect(app, target, nick);
+    connect(app, target, nick, None);
     Ok(())
 }
 
@@ -652,7 +857,7 @@ pub fn retry_password(app: &AppHandle, password: String, remember: bool) -> Resu
     target.password = password;
     target.remember = remember;
     target.remembered = false;
-    connect(app, target, nick);
+    connect(app, target, nick, None);
     Ok(())
 }
 
@@ -1143,6 +1348,7 @@ async fn serve(app: &AppHandle, pid: u32, pipe: NamedPipeClient) -> bool {
             Ok(Some(FromClient::ChannelProofRequest { request, binding })) => {
                 answer_channel_proof(app, pid, request, &binding);
             }
+            Ok(Some(FromClient::Redirect { host, port, password })) => redirect(app, pid, host, port, password),
             Ok(Some(msg)) => {
                 if !on_message(app, pid, msg) {
                     compatible = false;
@@ -1222,12 +1428,18 @@ fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
     let mut forget_password_of: Option<Key> = None;
     let mut game_started = None;
     let mut mode_of = None;
-    // Looked up before the session lock: the list of a session this launcher didn't start (it restarted mid-session).
-    let listed = match &msg {
+    // Looked up before the session lock: the list of a session this launcher didn't start (it restarted mid-session),
+    // or the host this computer trusts its key under, which a move to "the same host" goes to.
+    let (listed, remembered_host) = match &msg {
         FromClient::Connected {
             server, key: Some(key), ..
-        } => servers::find_by_key(&app.state::<Launcher>(), key, server.port()),
-        _ => None,
+        } => {
+            let launcher = app.state::<Launcher>();
+            let listed = servers::find_by_key(&launcher, key, server.port());
+            let host = lock(&launcher.identities).host_of(key, server.port());
+            (listed, host)
+        }
+        _ => (None, None),
     };
     update(app, |i| {
         if i.pid != Some(pid) {
@@ -1329,7 +1541,7 @@ fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
                 } else {
                     i.about = About::default();
                     i.view.server = Some(Server {
-                        host: addr.ip().to_string(),
+                        host: remembered_host.unwrap_or_else(|| addr.ip().to_string()),
                         port: addr.port(),
                         name: None,
                     });
@@ -1369,8 +1581,10 @@ fn on_message(app: &AppHandle, pid: u32, msg: FromClient) -> bool {
                     i.view.queue_ahead = Some(ahead);
                 }
             }
-            // Answered by `serve`.
-            FromClient::CredentialRequest { .. } | FromClient::ChannelProofRequest { .. } => {}
+            // Handled by `serve`.
+            FromClient::CredentialRequest { .. }
+            | FromClient::ChannelProofRequest { .. }
+            | FromClient::Redirect { .. } => {}
             FromClient::SessionEnded { reason, text } => {
                 i.view.connected_at = None;
                 // Leaving for another server: the next Connected or Rejected settles it.
@@ -1486,6 +1700,29 @@ mod tests {
         );
         assert!(!trusted(Some(&chosen), None, || true), "no copy chosen");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_move_goes_to_its_address_and_to_where_the_server_that_answered_for_it_is_listed() {
+        let server = |host: &str, port| Server {
+            host: host.into(),
+            port,
+            name: None,
+        };
+        let mut m = Moved {
+            host: "play.example.org".into(),
+            port: 7777,
+            password: Secret::default(),
+            from: Leaving { pid: 1, since: 2 },
+            offer: 1,
+            listed_at: None,
+        };
+        assert!(moves_to(&m, &server("PLAY.example.org", 7777)));
+        assert!(!moves_to(&m, &server("play.example.org", 7778)));
+        assert!(!moves_to(&m, &server("listed.example.org", 7777)));
+        m.listed_at = Some(identity::address_key("listed.example.org", 7777));
+        assert!(moves_to(&m, &server("Listed.example.org", 7777)));
+        assert!(moves_to(&m, &server("play.example.org", 7777)), "its own address still");
     }
 
     #[test]

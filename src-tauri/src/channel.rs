@@ -10,6 +10,8 @@ pub const CHANNEL_VERSION: u16 = 6;
 pub const MAX_FRAME: usize = 1024;
 const MAX_TEXT: usize = 64;
 const MAX_NICK: usize = nick::MAX_BYTES;
+/// The host a Redirect names: a DNS name or an IPv4 address.
+const MAX_HOST: usize = 253;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stage {
@@ -88,6 +90,13 @@ pub enum FromClient {
     /// The server is busy and the join waits for its turn, with at most `ahead` joins before it.
     Queued {
         ahead: u16,
+    },
+    /// The player agreed in the game to the server's move to `host:port`; an empty `host` is the one the current server
+    /// was joined by, an empty `password` none.
+    Redirect {
+        host: String,
+        port: u16,
+        password: Secret,
     },
 }
 
@@ -239,6 +248,17 @@ pub fn decode_from_client(body: &[u8]) -> Result<Option<FromClient>, Malformed> 
             binding: r.take(32)?.try_into().expect("32 bytes"),
         },
         0x08 => FromClient::Queued { ahead: r.u16()? },
+        0x09 => {
+            let host = r.str(MAX_HOST)?;
+            let port = r.u16()?;
+            let password = Secret::new(r.str(crate::password::MAX_BYTES)?);
+            let host_ok = host.is_empty() || crate::address::check(&host, port).is_ok();
+            let password_ok = password.is_empty() || crate::password::valid(password.as_str());
+            if !host_ok || port == 0 || !password_ok {
+                return Err(Malformed);
+            }
+            FromClient::Redirect { host, port, password }
+        }
         _ => return Ok(None),
     };
     r.end()?;
@@ -366,6 +386,12 @@ fn encode_from_client(msg: &FromClient) -> Vec<u8> {
             b.push(0x08);
             b.extend_from_slice(&ahead.to_le_bytes());
         }
+        FromClient::Redirect { host, port, password } => {
+            b.push(0x09);
+            str(&mut b, host);
+            b.extend_from_slice(&port.to_le_bytes());
+            str(&mut b, password.as_str());
+        }
     }
     frame(b)
 }
@@ -432,6 +458,14 @@ mod tests {
                 },
             ),
             ("queued", FromClient::Queued { ahead: 0x0123 }),
+            (
+                "redirect",
+                FromClient::Redirect {
+                    host: "play.example.net".into(),
+                    port: 7778,
+                    password: "пароль".into(),
+                },
+            ),
         ]
     }
 
@@ -504,6 +538,42 @@ mod tests {
             proof: None,
         });
         assert_eq!(refused, [6, 0, 0x84, 7, 0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn a_redirect_names_an_address_and_a_password_the_client_could_have_checked() {
+        let redirect = |host: &str, port: u16, password: &str| {
+            let mut b = vec![0x09, host.len() as u8];
+            b.extend_from_slice(host.as_bytes());
+            b.extend_from_slice(&port.to_le_bytes());
+            b.push(password.len() as u8);
+            b.extend_from_slice(password.as_bytes());
+            decode_from_client(&b)
+        };
+        assert_eq!(
+            redirect("", 7777, ""),
+            Ok(Some(FromClient::Redirect {
+                host: String::new(),
+                port: 7777,
+                password: Secret::default(),
+            })),
+            "the host of the current server"
+        );
+        assert!(matches!(redirect("203.0.113.7", 7777, "pw"), Ok(Some(_))));
+        assert_eq!(redirect("a..b", 7777, ""), Err(Malformed));
+        assert_eq!(redirect("host/path", 7777, ""), Err(Malformed));
+        assert_eq!(redirect("a", 0, ""), Err(Malformed), "port 0");
+        assert_eq!(redirect("a", 1, "a\tb"), Err(Malformed), "a control character");
+        assert_eq!(
+            redirect(&"a".repeat(65), 1, ""),
+            Err(Malformed),
+            "a label over 63 bytes"
+        );
+        assert_eq!(
+            redirect("a", 1, &"p".repeat(65)),
+            Err(Malformed),
+            "a password over 64 bytes"
+        );
     }
 
     #[test]

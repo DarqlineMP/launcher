@@ -50,8 +50,8 @@ export function startJoin(
 ): void {
   S.joining = true;
   detOpen = false;
-  api
-    .play(server, pw)
+  // A move's dialogs go on with that move, which joins nothing once the game left the server that offered it.
+  (source === "move" ? api.playMove(server, pw) : api.play(server, pw))
     .then((outcome) => {
       if (outcome.kind === "started") return;
       S.joining = false;
@@ -60,6 +60,16 @@ export function startJoin(
       showOutcome(server, outcome, source);
     })
     .catch((e) => problemOnly(String(e)));
+}
+
+/** A move the player agreed to in the game that needs them here: the same dialogs as a Play of that server. */
+export function onRedirect(v: api.RedirectView): void {
+  if (v.problem !== null) return problemOnly(v.problem);
+  if (!v.outcome) return;
+  const outcome = v.outcome;
+  if (outcome.kind === "password")
+    return passwordDialog(v.server, outcome.name, (typed) => startJoin(v.server, "move", typed));
+  showOutcome(v.server, outcome, "move");
 }
 
 function problemOnly(text: string): void {

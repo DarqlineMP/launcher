@@ -6,12 +6,18 @@ import { $, $opt, esc, tip } from "./dom";
 import { startJoin } from "./session";
 import { render, S, serverLabel } from "./state";
 
-export type Source = "list" | "link";
+/** Where a join came from: the list or Direct connect, a `darqline://` link, or a move the server offered in the game. */
+export type Source = "list" | "link" | "move";
 
 const fmtDate = (unixSeconds: number) =>
   new Date(unixSeconds * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 const addrOf = (s: api.ServerAddr) => `${s.host}:${s.port}`;
-const fromLink = (source: Source) => (source === "link" ? "Opened from a link · " : "");
+const SOURCE_NOTES: Record<Source, string> = {
+  list: "",
+  link: "Opened from a link · ",
+  move: "Sent by the server you were playing on · ",
+};
+const fromSource = (source: Source) => SOURCE_NOTES[source];
 
 const line = (cls: string, ic: string, text: string, more = "") =>
   `<div class="idline ${cls}"><span class="ic" aria-hidden="true">${ic}</span>${more ? tip(text, more) : `<span>${text}</span>`}</div>`;
@@ -134,7 +140,7 @@ function simple(
     ? `<details class="tech"><summary>Technical details</summary><div class="tbody"><span class="mono">${esc(detail)}</span></div></details>`
     : "";
   openDialog(
-    `<h3 id="dlgTitle">${title}</h3><div class="sub">${fromLink(source)}<span class="mono">${esc(addrOf(server))}</span></div>
+    `<h3 id="dlgTitle">${title}</h3><div class="sub">${fromSource(source)}<span class="mono">${esc(addrOf(server))}</span></div>
     <div class="reason" role="alert"><span>${esc(text)}</span></div>${tech}
     <div class="row-end">${buttons}</div>`,
     { alert: true, onEscape: closeDialog },
@@ -165,7 +171,7 @@ function askDialog(server: api.Server, o: Extract<api.PlayOutcome, { kind: "ask"
   const mode = o.mode ? `<dt>Mode</dt><dd>${esc(o.mode)}</dd>` : "";
   openDialog(
     `<h3 id="dlgTitle">Connect to a new server?</h3>
-    <div class="sub">${fromLink(source)}You haven't joined this server before</div>
+    <div class="sub">${fromSource(source)}You haven't joined this server before</div>
     <dl class="kv"><dt>Name</dt><dd>${esc(o.name)} <span class="state-txt">(as reported by the server)</span></dd>
       <dt>Address</dt><dd class="mono">${esc(addrOf(server))}</dd>${mode}
       <dt>Players</dt><dd>${o.players} of ${o.maxPlayers} · ${o.pingMs} ms</dd></dl>
@@ -202,7 +208,7 @@ function changedDialog(server: api.Server, o: Extract<api.PlayOutcome, { kind: "
        <span><button type="button" class="btn danger" id="forgetKey">Forget remembered identity…</button></span>`;
   openDialog(
     `<h3 id="dlgTitle">This server's identity has changed</h3>
-    <div class="sub">${fromLink(source)}${esc(serverLabel(server))} · <span class="mono">${esc(addrOf(server))}</span></div>
+    <div class="sub">${fromSource(source)}${esc(serverLabel(server))} · <span class="mono">${esc(addrOf(server))}</span></div>
     <div class="reason"><b>DarqlineMP won't connect to this server.</b><span>${why}</span></div>
     <p class="foot-hint m0">${o.listed ? "If you run this server, check that it still has its identity key file." : "If you know the owner, ask whether they changed the server."}</p>
     <details class="tech"><summary>Technical details</summary><div class="tbody">${tech}</div></details>
@@ -217,7 +223,7 @@ function changedDialog(server: api.Server, o: Extract<api.PlayOutcome, { kind: "
 function rotatedDialog(server: api.Server, o: Extract<api.PlayOutcome, { kind: "rotated" }>, source: Source): void {
   openDialog(
     `<h3 id="dlgTitle">This server moved to a new identity key</h3>
-    <div class="sub">${fromLink(source)}${esc(serverLabel(server))} · <span class="mono">${esc(addrOf(server))}</span></div>
+    <div class="sub">${fromSource(source)}${esc(serverLabel(server))} · <span class="mono">${esc(addrOf(server))}</span></div>
     <div class="callout">The identity DarqlineMP remembered for this server (saved ${fmtDate(o.since ?? 0)}) signed the move to a new key, so the change comes from whoever held the old key. If you accept, DarqlineMP remembers the new key from now on.</div>
     <p class="foot-hint m0">${o.previouslyListed ? "This server has left the DarqlineMP server list, so the list can't confirm the move. " : ""}Accept only if you expect the owner to have changed the key; if the old key was stolen, the thief could have signed this too.</p>
     <details class="tech"><summary>Technical details</summary><div class="tbody"><span>Remembered key: <span class="mono">${esc(o.expected)}</span></span><span>New key: <span class="mono">${esc(o.presented)}</span></span><span>Key rotation: the remembered key signed the hand-over.</span></div></details>

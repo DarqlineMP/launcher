@@ -114,6 +114,11 @@ export interface ProbeAnswer {
   password: boolean;
   /** A password is remembered for this server's key. */
   passwordRemembered: boolean;
+  /** The server's own listing fields, empty when unset. The links are checked, and only they open. */
+  map: string;
+  language: string;
+  website: string;
+  discord: string;
 }
 
 export interface Probe {
@@ -285,6 +290,7 @@ export const refreshServerList = () => invoke<void>("refresh_server_list");
 export const queryServers = (servers: ServerAddr[]) =>
   invoke<Probe[]>("query_servers", { servers: servers.map((s) => ({ host: s.host, port: s.port })) });
 export const savedServers = () => invoke<SavedServers>("saved_servers");
+export const openServerLink = (url: string) => invoke<void>("open_server_link", { url });
 export const setFavorite = (s: Server, on: boolean) =>
   invoke<void>("set_favorite", { host: s.host, port: s.port, name: s.name, on });
 
@@ -298,6 +304,15 @@ export const sessionView = () => invoke<SessionView>("session_view");
 /** `pw`: a typed server password, after `password` or a refusal of the last one. */
 export const play = (s: Server, pw?: { password: string; remember: boolean }) =>
   invoke<PlayOutcome>("play", {
+    host: s.host,
+    port: s.port,
+    name: s.name,
+    password: pw?.password ?? null,
+    remember: pw?.remember ?? false,
+  });
+/** `play` from the dialogs of a move the server offered in the game: only while the game is still where it came from. */
+export const playMove = (s: Server, pw?: { password: string; remember: boolean }) =>
+  invoke<PlayOutcome>("play_move", {
     host: s.host,
     port: s.port,
     name: s.name,
@@ -334,6 +349,10 @@ export const openFolder = (kind: "crashes" | "logs", report: string | null = nul
 
 /** Fires when a `darqline://` link arrives; the link itself is fetched with `takeLink`. */
 export const onLink = (handler: () => void): Promise<UnlistenFn> => listen("link", handler);
+/** A move to another server the player agreed to in the game, when its Play needs them: the outcome, or why it failed. */
+export type RedirectView = { server: Server; outcome: PlayOutcome | null; problem: string | null };
+export const onRedirect = (handler: (v: RedirectView) => void): Promise<UnlistenFn> =>
+  listen<RedirectView>("redirect", (e) => handler(e.payload));
 /** The window's close button before the player chose what it does. */
 export const onCloseAsked = (handler: () => void): Promise<UnlistenFn> => listen("close_asked", handler);
 export const onSession = (handler: (v: SessionView) => void): Promise<UnlistenFn> =>

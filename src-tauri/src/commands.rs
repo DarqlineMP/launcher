@@ -383,6 +383,21 @@ pub async fn play(
     session::play(app, Server { host, port, name }, password, remember.unwrap_or(false)).await
 }
 
+/// `play` from the dialogs of a move the server offered in the game (`session::play_move`).
+#[tauri::command]
+pub async fn play_move(
+    app: AppHandle,
+    host: String,
+    port: u16,
+    name: Option<String>,
+    password: Option<String>,
+    remember: Option<bool>,
+) -> Result<session::PlayOutcome, String> {
+    address::check(&host, port)?;
+    address::check_name(name.as_deref())?;
+    session::play_move(app, Server { host, port, name }, password, remember.unwrap_or(false)).await
+}
+
 #[tauri::command]
 pub fn retry_password(app: AppHandle, password: String, remember: bool) -> Result<(), String> {
     session::retry_password(&app, password, remember)
@@ -546,6 +561,11 @@ pub struct ProbeAnswer {
     password: bool,
     /// A password is remembered for this server's key.
     password_remembered: bool,
+    /// The server's listing fields, empty when unset; the links are checked.
+    map: String,
+    language: String,
+    website: String,
+    discord: String,
 }
 
 /// Queries every server once, all at a time: what the list shows as players, ping and compatibility.
@@ -594,6 +614,10 @@ pub async fn query_servers(app: AppHandle, servers: Vec<ServerAddr>) -> Vec<Prob
                     fingerprint: identity::fingerprint(&a.key),
                     name: a.name,
                     mode: a.mode,
+                    map: a.map,
+                    language: a.language,
+                    website: a.website,
+                    discord: a.discord,
                     players: a.players,
                     max_players: a.max_players,
                     ping_ms: a.ping_ms,
@@ -609,6 +633,15 @@ pub async fn query_servers(app: AppHandle, servers: Vec<ServerAddr>) -> Vec<Prob
             }
         })
         .collect()
+}
+
+/// Opens a server's website or Discord invite in the browser: only a link the query answer would show.
+#[tauri::command]
+pub fn open_server_link(url: String) -> Result<(), String> {
+    if !identity::website_ok(&url) && !identity::discord_ok(&url) {
+        return Err("not a server link".into());
+    }
+    win::open_link(&url)
 }
 
 #[derive(Serialize)]

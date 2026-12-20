@@ -69,6 +69,11 @@ Fields a launcher doesn't know are ignored, so the list can grow without leaving
   notice, but vouches for no key: such a server is joined with the key this computer remembers for it (previously
   verified) or asks like any new server.
 - A server built into the launcher keeps its built-in key; the list gives it a name and a language.
+- The server's panel shows what the server reports in its query answer: its map, its website and its Discord invite,
+  and its language when the list names none or does not list the server. The launcher opens a link only if it is
+  `https://` to a domain name, or a Discord invite, as the
+  [protocol spec](https://github.com/DarqlineMP/server/blob/main/docs/protocol/connection.md#server-query) defines
+  them; other links are not shown. The links are hidden while the server presents a changed identity.
 - After the first join of a listed server, its key is saved on the computer. If the server later leaves the list, it
   shows as "Previously verified" (its tooltip: no longer in the server list) and can be joined while it presents the same key.
 - A server this computer doesn't know that answers with a listed server's key is not offered as a new server: the

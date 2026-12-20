@@ -12,7 +12,7 @@ import {
   startProbing,
   takeLink,
 } from "./servers";
-import { onSession, renderSession } from "./session";
+import { onRedirect, onSession, renderSession } from "./session";
 import { renderSettings } from "./settings";
 import { bindTitlebar } from "./titlebar";
 import { bindTooltips } from "./tooltip";
@@ -152,6 +152,7 @@ async function boot(): Promise<void> {
   });
   S.self = await api.launcherUpdateState();
   await api.onLink(() => void takeLink());
+  await api.onRedirect(onRedirect);
   await api.onGameEnded(() => void checkCrash());
   if (S.screen === "list") openTab("servers");
   else render();

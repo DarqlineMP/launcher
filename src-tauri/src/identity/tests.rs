@@ -30,6 +30,10 @@ fn answer(key: Key, protocol: u16) -> Answer {
         max_players: 8,
         password: false,
         rotations: Vec::new(),
+        map: String::new(),
+        language: String::new(),
+        website: String::new(),
+        discord: String::new(),
         ping_ms: 3,
     }
 }
@@ -137,8 +141,9 @@ fn the_server_s_fixtures_are_the_ones_here() {
     // In the monorepo the server writes the canonical copy; the public launcher repository has only this one.
     let canonical = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../server/docs/fixtures/protocol");
     for (here, there) in [
-        ("request", "query_request"),
-        ("answer", "query_answer"),
+        ("request", "query_request_fields"),
+        ("answer", "query_answer_fields"),
+        ("answer_short", "query_answer"),
         ("answer_rotated", "query_answer_rotated"),
     ] {
         if let Ok(bytes) = std::fs::read(canonical.join(format!("{there}.bin"))) {
@@ -166,6 +171,121 @@ fn the_fixture_answer_parses_and_is_signed_by_its_key() {
     assert_eq!(a.minimum_client_version, "");
     assert_eq!((a.players, a.max_players), (12, 100));
     assert!(a.password, "the fixture server needs a password");
+    assert_eq!(a.map, "Las Venturas");
+    assert_eq!(a.language, "English, Russian");
+    assert_eq!(a.website, "https://example.org/server");
+    assert_eq!(a.discord, "https://discord.gg/darqline");
+}
+
+#[test]
+fn the_answer_to_a_short_request_has_no_listing_fields() {
+    // What the server answers a launcher that predates the fields, and what an older server answers this one.
+    let a = parse_answer(&fixture("answer_short"), &NONCE).expect("answer");
+    assert_eq!(a.name, "DarqlineMP");
+    assert!(a.password && a.rotations.is_empty());
+    assert_eq!((a.map, a.language, a.website, a.discord), Default::default());
+}
+
+// The fixture answer with its listing fields replaced, signed again by its key.
+fn with_fields(fields: &[&[u8]]) -> Vec<u8> {
+    use ed25519_dalek::Signer;
+    let short = fixture("answer_short");
+    let mut body = short[SIGNED_HEAD_LEN..].to_vec();
+    for field in fields {
+        body.push(field.len() as u8);
+        body.extend_from_slice(field);
+    }
+    let head = &short[..HEAD_LEN];
+    let signing = ed25519_dalek::SigningKey::from_bytes(&[0x42; 32]);
+    let signature = signing.sign(&[CONTEXT, &NONCE[..], head, &body].concat());
+    [head, &signature.to_bytes()[..], &body].concat()
+}
+
+#[test]
+fn a_broken_link_or_field_is_left_empty_and_the_answer_still_counts() {
+    let a = parse_answer(
+        &with_fields(&[
+            b"LV",
+            b"English",
+            b"javascript:alert(1)",
+            b"https://evil.example/invite",
+        ]),
+        &NONCE,
+    )
+    .expect("answer");
+    assert_eq!((a.map.as_str(), a.language.as_str()), ("LV", "English"));
+    assert_eq!(
+        (a.website.as_str(), a.discord.as_str()),
+        ("", ""),
+        "links that are not links"
+    );
+    assert!(a.password, "the rest of the answer stands");
+
+    let a = parse_answer(&with_fields(&[b"L\nV", b"English", b"https://example.org"]), &NONCE).expect("answer");
+    assert_eq!(
+        (a.map, a.language, a.website),
+        Default::default(),
+        "nothing after a broken field"
+    );
+
+    let long_map = "M".repeat(33);
+    let a = parse_answer(&with_fields(&[long_map.as_bytes(), b"English"]), &NONCE).expect("answer");
+    assert_eq!((a.map, a.language), Default::default(), "a field over its limit");
+
+    let a = parse_answer(
+        &with_fields(&[b"LV", b"English", b"https://127.0.0.1", b"https://discord.gg/darqline"]),
+        &NONCE,
+    )
+    .expect("answer");
+    assert_eq!(
+        (a.language.as_str(), a.website.as_str(), a.discord.as_str()),
+        ("English", "", ""),
+        "nothing after a link that is not a link"
+    );
+
+    let a = parse_answer(&with_fields(&[b"LV"]), &NONCE).expect("answer");
+    assert_eq!(
+        (a.map.as_str(), a.language.as_str()),
+        ("LV", ""),
+        "an answer that ends early"
+    );
+}
+
+#[test]
+fn only_https_links_to_a_domain_and_discord_invites_open() {
+    for ok in [
+        "https://example.org",
+        "https://forum.example.co.uk:8443/t/rules?page=2#top",
+    ] {
+        assert!(website_ok(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "http://example.org",
+        "https://localhost",
+        "https://127.0.0.1",
+        "https://user:pass@example.org",
+        "https://example.org/a b",
+        "https://example.org/\"><img>",
+        "https://example.org/%",
+        "https://example.org/%zz",
+        "file:///C:/Windows/notepad.exe",
+        "javascript:alert(1)",
+        &format!("https://example.org/{}", "a".repeat(128)),
+    ] {
+        assert!(!website_ok(bad), "{bad}");
+    }
+    for ok in ["https://discord.gg/darqline", "https://discord.com/invite/Ab-12"] {
+        assert!(discord_ok(ok), "{ok}");
+    }
+    for bad in [
+        "",
+        "https://discord.gg/a",
+        "https://discord.gg/x/y",
+        "https://discord.com/channels/1/2",
+    ] {
+        assert!(!discord_ok(bad), "{bad}");
+    }
 }
 
 #[test]
@@ -173,7 +293,7 @@ fn an_answer_of_an_older_server_ends_before_the_fields_it_did_not_have() {
     // The same answer without its last fields, signed again: the rotation count, then the flags before it.
     use ed25519_dalek::Signer;
     let signing = ed25519_dalek::SigningKey::from_bytes(&[0x42; 32]);
-    let full = fixture("answer");
+    let full = fixture("answer_short");
     let older = |cut: usize| {
         let head = &full[..HEAD_LEN];
         let body = &full[SIGNED_HEAD_LEN..full.len() - cut];
@@ -368,6 +488,29 @@ fn remembered_keys_survive_a_reload_and_forget_removes_one() {
     assert_eq!(again.get("b:2"), Some(saved(2, 200)));
     again.forget("a:1").expect("forget");
     assert_eq!(Store::load(&path).get("a:1"), None);
+}
+
+#[test]
+fn the_host_of_a_key_is_the_one_it_is_remembered_under_on_that_port() {
+    let path = temp("host-of");
+    let mut store = Store::load(&path);
+    let saved = |seed| Saved {
+        key: seed_key(seed),
+        since: 1,
+        listed: false,
+    };
+    store.remember("play.example.net:7777", saved(1)).expect("remember");
+    store.remember("other.example.net:7777", saved(2)).expect("remember");
+    store.remember("play.example.net:7778", saved(3)).expect("remember");
+    assert_eq!(store.host_of(&seed_key(1), 7777).as_deref(), Some("play.example.net"));
+    assert_eq!(store.host_of(&seed_key(1), 7778), None, "another port");
+    assert_eq!(store.host_of(&seed_key(9), 7777), None, "a key nobody remembers");
+    store.remember("203.0.113.7:7777", saved(1)).expect("remember");
+    assert_eq!(
+        store.host_of(&seed_key(1), 7777),
+        None,
+        "two hosts: which one was joined is unknown"
+    );
 }
 
 #[test]
